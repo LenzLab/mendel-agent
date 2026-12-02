@@ -4,7 +4,7 @@ import json
 import nbformat
 import pytest
 
-from copepod.model import NotebookError, NotebookStore, make_cell, normalize, serialize
+from mendel.model import NotebookError, NotebookStore, make_cell, normalize, serialize
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-/* CopepodAI workbench frontend: plain JS, no build step.
+/* Mendel workbench frontend: plain JS, no build step.
  *
  * The server owns the notebook. We send cell-level ops over a websocket and
  * apply ops/snapshots it broadcasts (from other tabs, the agent's REST calls,

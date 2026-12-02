@@ -25,12 +25,12 @@ FLUSH_EVERY = 0.1  # seconds between streamed output updates for a running cell
 def kernel_transport() -> dict:
     """Unix sockets where available (local only, no open ports); TCP on localhost on Windows.
 
-    Override with COPEPOD_KERNEL_TRANSPORT=tcp|ipc.
+    Override with MENDEL_KERNEL_TRANSPORT=tcp|ipc.
     """
-    transport = os.environ.get("COPEPOD_KERNEL_TRANSPORT") or ("tcp" if os.name == "nt" else "ipc")
+    transport = os.environ.get("MENDEL_KERNEL_TRANSPORT") or ("tcp" if os.name == "nt" else "ipc")
     if transport == "tcp":
         return {"transport": "tcp", "ip": "127.0.0.1"}
-    sock_dir = Path(tempfile.gettempdir()) / f"copepod-{os.getuid()}"
+    sock_dir = Path(tempfile.gettempdir()) / f"mendel-{os.getuid()}"
     sock_dir.mkdir(mode=0o700, exist_ok=True)
     return {"transport": "ipc", "ip": str(sock_dir / f"kernel-{uuid.uuid4().hex[:8]}")}
 

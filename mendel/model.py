@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 
 import nbformat
 
-SKIP_DIRS = {".git", ".ipynb_checkpoints", "__pycache__", "node_modules", ".venv", "venv", ".copepod"}
+SKIP_DIRS = {".git", ".ipynb_checkpoints", "__pycache__", "node_modules", ".venv", "venv", ".mendel"}
 SAVE_DELAY = 0.5  # seconds of quiet before an autosave
 
 Listener = Callable[[dict], Awaitable[None] | None]
@@ -204,7 +204,7 @@ class NotebookStore:
         full = self.root / note.path
         data = serialize(note.nb)
         digest = hashlib.sha256(data).hexdigest()
-        tmp = full.with_name(f".{full.name}.copepod-tmp")
+        tmp = full.with_name(f".{full.name}.mendel-tmp")
         tmp.write_bytes(data)
         os.replace(tmp, full)
         note.disk_hash = digest

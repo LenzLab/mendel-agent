@@ -1,26 +1,37 @@
-# copepod: the CopepodAI workbench (v0)
+# Mendel
 
-A local web app where a researcher and an AI agent work in the **same live
-Jupyter notebooks**. The agent adds and runs cells through a CLI/REST API; the
-researcher sees them appear within a second and can edit and run cells too,
-Jupyter-style. Plan and design notes: [`docs/phase1-plan.md`](../docs/phase1-plan.md).
+Mendel is a research-buddy agent plus a workbench for doing science with it.
+The workbench is a local web app where a researcher and an AI agent work in the
+**same live Jupyter notebooks**. The agent adds and runs cells through a CLI/REST
+API; the researcher sees them appear within a second and can edit and run cells
+too, Jupyter-style. Plan and design notes: [`docs/phase1-plan.md`](docs/phase1-plan.md).
 
-## Run it
+First project using it: the Lenz lab's *Neocalanus flemingeri* study
+([LenzLab/CopepodAI](https://github.com/LenzLab/CopepodAI)).
 
-Needs [uv](https://docs.astral.sh/uv/). From the repo root:
+## Install into your research project
+
+Needs [uv](https://docs.astral.sh/uv/). This repo is private for now, so git
+needs GitHub access (`gh auth login` then `gh auth setup-git` is easiest).
 
 ```bash
-uv run --project app copepod serve .      # opens http://127.0.0.1:8765
+uv tool install git+https://github.com/LenzLab/mendel-agent   # puts `mendel` on your PATH
+cd your-project
+mendel init        # adds .mendel/AGENTS.md, links it from CLAUDE.md, pre-approves `mendel` for Claude Code
+mendel serve .     # opens http://127.0.0.1:8765
 ```
 
+Upgrade: `uv tool upgrade mendel-agent`, then `mendel init` again (it only
+rewrites files in `.mendel/`; your CLAUDE.md and settings are only appended to).
+
 Every `.ipynb` under the folder you serve appears in the sidebar (hidden
-folders and `.ipynb_checkpoints` are skipped). Kernels run in the app's own
+folders and `.ipynb_checkpoints` are skipped). Kernels run in Mendel's own
 Python environment, which includes pandas and matplotlib.
 
 ## For agents
 
-See [`AGENTS.md`](AGENTS.md). In short: `copepod add NB 'code' --run`,
-`copepod cat NB`, `copepod show NB CELL`. Full REST docs at `/docs`.
+See [`mendel/agent/AGENTS.md`](mendel/agent/AGENTS.md) (`mendel init` copies it into your project). In short: `mendel add NB 'code' --run`,
+`mendel cat NB`, `mendel show NB CELL`. Full REST docs at `/docs`.
 
 ## In the browser
 
@@ -43,16 +54,15 @@ agent edits file ────┘   (watcher merges per cell)   │
 
 | File | What it does |
 |---|---|
-| `copepod/model.py` | Notebook model, cell ops, autosave, per-cell merge of outside edits |
-| `copepod/kernels.py` | Kernel per notebook, run queue, streaming outputs, interrupt/restart |
-| `copepod/server.py` | FastAPI: REST routes, websocket, file watcher |
-| `copepod/cli.py` | `copepod` command |
-| `copepod/static/` | Plain JS/CSS UI, no build step; libraries in `vendor/` |
+| `mendel/model.py` | Notebook model, cell ops, autosave, per-cell merge of outside edits |
+| `mendel/kernels.py` | Kernel per notebook, run queue, streaming outputs, interrupt/restart |
+| `mendel/server.py` | FastAPI: REST routes, websocket, file watcher |
+| `mendel/cli.py` | `mendel` command |
+| `mendel/static/` | Plain JS/CSS UI, no build step; libraries in `vendor/` |
 
 ## Tests
 
 ```bash
-cd app
 uv run playwright install chromium-headless-shell   # once, for the browser tests
 uv run pytest
 ```

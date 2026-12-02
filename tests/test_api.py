@@ -5,7 +5,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from copepod.server import create_app
+from mendel.server import create_app
 
 
 @pytest.fixture

@@ -1,5 +1,7 @@
 # CopepodAI: Phase 1 (v0) Plan
 
+> Historical: written when this code lived in `LenzLab/CopepodAI` under `app/` as the `copepod` package. It is now Mendel (`mendel` package/CLI, `.mendel/` instead of `.copepod/`); paths below are as originally planned.
+
 Status: BUILT 2026-12-01 (M0–M5 done; code in `app/`, see `app/README.md`).
 Parent doc: [spec.md](spec.md) (§7, the workbench).
 

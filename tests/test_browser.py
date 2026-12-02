@@ -1,6 +1,6 @@
 """Browser smoke test: the researcher and the agent in the same notebook.
 
-Starts a real `copepod serve` on a temp project and drives it with Playwright.
+Starts a real `mendel serve` on a temp project and drives it with Playwright.
 Skips if Playwright's Chromium isn't installed (`uv run playwright install chromium-headless-shell`).
 """
 
@@ -34,7 +34,7 @@ def api(url, method, route, body=None):
 def server(tmp_path_factory):
     root = tmp_path_factory.mktemp("proj")
     port = free_port()
-    proc = subprocess.Popen([sys.executable, "-m", "copepod.cli", "serve", str(root), "--port", str(port),
+    proc = subprocess.Popen([sys.executable, "-m", "mendel.cli", "serve", str(root), "--port", str(port),
                              "--no-browser"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     url = f"http://127.0.0.1:{port}"
     for _ in range(100):

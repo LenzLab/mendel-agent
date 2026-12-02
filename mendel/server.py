@@ -104,12 +104,12 @@ def create_app(root: str | Path) -> FastAPI:
                 try:
                     await store.external_change(Path(p))
                 except Exception as e:  # keep watching no matter what
-                    print(f"copepod: watcher error on {p}: {e}")
+                    print(f"mendel: watcher error on {p}: {e}")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         watcher = asyncio.create_task(watch())
-        info = store.root / ".copepod" / "server.json"
+        info = store.root / ".mendel" / "server.json"
         if app.state.url:
             info.parent.mkdir(exist_ok=True)
             info.write_text(json.dumps({"url": app.state.url, "pid": os.getpid()}))
@@ -122,7 +122,7 @@ def create_app(root: str | Path) -> FastAPI:
             if app.state.url and info.exists():
                 info.unlink()
 
-    app = FastAPI(title="CopepodAI workbench", version="0.0.1", lifespan=lifespan,
+    app = FastAPI(title="Mendel workbench", version="0.0.1", lifespan=lifespan,
                   description="Live Jupyter notebooks shared by a researcher (browser) and an agent (this API).")
     app.state.url = None
     app.state.store, app.state.kernels = store, kernels

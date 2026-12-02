@@ -1,8 +1,8 @@
-"""`copepod` command line: start the workbench, and let agents drive it.
+"""`mendel` command line: start the workbench, and let agents drive it.
 
 Every command except `serve` talks to a running server. The server URL comes
-from --url, $COPEPOD_URL, or .copepod/server.json in the project (written by
-`copepod serve`), searched upward from the current directory.
+from --url, $MENDEL_URL, or .mendel/server.json in the project (written by
+`mendel serve`), searched upward from the current directory.
 """
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 def find_server(explicit: str | None) -> str:
     if explicit:
         return explicit.rstrip("/")
-    if os.environ.get("COPEPOD_URL"):
-        return os.environ["COPEPOD_URL"].rstrip("/")
+    if os.environ.get("MENDEL_URL"):
+        return os.environ["MENDEL_URL"].rstrip("/")
     here = Path.cwd().resolve()
     for d in [here, *here.parents]:
-        info = d / ".copepod" / "server.json"
+        info = d / ".mendel" / "server.json"
         if info.exists():
             return json.loads(info.read_text())["url"].rstrip("/")
     return f"http://127.0.0.1:{DEFAULT_PORT}"
@@ -72,9 +72,9 @@ def call(url: str, method: str, route: str, body: dict | None = None, query: dic
             msg = json.loads(e.read()).get("error") or e.reason
         except Exception:
             msg = e.reason
-        sys.exit(f"copepod: {msg} (HTTP {e.code})")
+        sys.exit(f"mendel: {msg} (HTTP {e.code})")
     except urllib.error.URLError as e:
-        sys.exit(f"copepod: can't reach the workbench at {url} ({e.reason}). Is `copepod serve` running?")
+        sys.exit(f"mendel: can't reach the workbench at {url} ({e.reason}). Is `mendel serve` running?")
 
 
 def q(path: str) -> str:
@@ -86,13 +86,13 @@ def read_source(arg: str | None, file: str | None = None) -> str:
     if file:
         return Path(file).read_text()
     if arg is None:
-        sys.exit("copepod: give the source as an argument, '-' for stdin, or --file PATH")
+        sys.exit("mendel: give the source as an argument, '-' for stdin, or --file PATH")
     return sys.stdin.read() if arg == "-" else arg
 
 
 # ---------- printing outputs for agents ----------
 def image_dir() -> Path:
-    d = Path(tempfile.gettempdir()) / "copepod-outputs"
+    d = Path(tempfile.gettempdir()) / "mendel-outputs"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -159,6 +159,54 @@ def print_notebook(nb_json: dict, show_outputs: bool) -> None:
 
 
 # ---------- commands ----------
+
+IMPORT_LINE = "@.mendel/AGENTS.md"
+ALLOW_RULE = "Bash(mendel:*)"
+MANAGED_HEADER = "<!-- Managed by `mendel init`: edits here are overwritten on the next init/upgrade. Put project notes in CLAUDE.md. -->\n\n"
+
+
+def init_project(root: Path) -> list[str]:
+    """Install Mendel's agent files into a project. Safe to re-run (it is also the upgrade path)."""
+    from importlib.resources import files
+
+    done = []
+    mdir = root / ".mendel"
+    mdir.mkdir(exist_ok=True)
+    agents = files("mendel").joinpath("agent/AGENTS.md").read_text(encoding="utf-8")
+    (mdir / "AGENTS.md").write_text(MANAGED_HEADER + agents, encoding="utf-8")
+    done.append("wrote .mendel/AGENTS.md")
+    (mdir / ".gitignore").write_text("server.json\n", encoding="utf-8")
+
+    claude = root / "CLAUDE.md"
+    text = claude.read_text(encoding="utf-8") if claude.exists() else ""
+    if IMPORT_LINE not in text:
+        block = f"## Mendel\nThis project uses the Mendel research agent and workbench:\n{IMPORT_LINE}\n"
+        if not text:
+            text = f"# Project instructions\n\n{block}"
+        else:
+            text = text.rstrip("\n") + "\n\n" + block
+        claude.write_text(text, encoding="utf-8")
+        done.append("added the Mendel import to CLAUDE.md")
+
+    settings = root / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+    allow = data.setdefault("permissions", {}).setdefault("allow", [])
+    if ALLOW_RULE not in allow:
+        allow.append(ALLOW_RULE)
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        done.append(f"pre-approved `{ALLOW_RULE}` in .claude/settings.json")
+    return done
+
+
+def cmd_init(a):
+    root = Path(a.dir).resolve()
+    if not root.is_dir():
+        sys.exit(f"mendel: {root} is not a directory")
+    for line in init_project(root):
+        print(f"mendel: {line}")
+    print("mendel: done. Start the workbench with `mendel serve .`")
+
 def cmd_serve(a):
     import uvicorn
     import webbrowser
@@ -168,11 +216,11 @@ def cmd_serve(a):
 
     root = Path(a.dir).resolve()
     if not root.is_dir():
-        sys.exit(f"copepod: {root} is not a directory")
+        sys.exit(f"mendel: {root} is not a directory")
     url = f"http://{a.host}:{a.port}"
     app = create_app(root)
     app.state.url = url
-    print(f"copepod: serving notebooks in {root}\ncopepod: open {url}  (API docs: {url}/docs)")
+    print(f"mendel: serving notebooks in {root}\nmendel: open {url}  (API docs: {url}/docs)")
     if not a.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
@@ -222,7 +270,7 @@ def cmd_edit(a):
     if a.source is not None or a.file:
         body["source"] = read_source(a.source, a.file)
     elif not (a.md or a.code or a.run):
-        sys.exit("copepod: give the new source (argument, '-' for stdin, or --file), --md/--code, or --run")
+        sys.exit("mendel: give the new source (argument, '-' for stdin, or --file), --md/--code, or --run")
     if a.md:
         body["cell_type"] = "markdown"
     if a.code:
@@ -275,9 +323,13 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-    p = argparse.ArgumentParser(prog="copepod", description="CopepodAI workbench")
-    p.add_argument("--url", help="workbench URL (default: discovered from .copepod/server.json)")
+    p = argparse.ArgumentParser(prog="mendel", description="Mendel: research agent workbench")
+    p.add_argument("--url", help="workbench URL (default: discovered from .mendel/server.json)")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="install Mendel's agent files into a project (re-run to upgrade)")
+    s.add_argument("dir", nargs="?", default=".")
+    s.set_defaults(fn=cmd_init)
 
     s = sub.add_parser("serve", help="start the workbench for a project directory")
     s.add_argument("dir", nargs="?", default=".")
