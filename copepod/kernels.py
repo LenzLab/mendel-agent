@@ -22,6 +22,19 @@ from .model import NotebookError, NotebookStore
 FLUSH_EVERY = 0.1  # seconds between streamed output updates for a running cell
 
 
+def kernel_transport() -> dict:
+    """Unix sockets where available (local only, no open ports); TCP on localhost on Windows.
+
+    Override with COPEPOD_KERNEL_TRANSPORT=tcp|ipc.
+    """
+    transport = os.environ.get("COPEPOD_KERNEL_TRANSPORT") or ("tcp" if os.name == "nt" else "ipc")
+    if transport == "tcp":
+        return {"transport": "tcp", "ip": "127.0.0.1"}
+    sock_dir = Path(tempfile.gettempdir()) / f"copepod-{os.getuid()}"
+    sock_dir.mkdir(mode=0o700, exist_ok=True)
+    return {"transport": "ipc", "ip": str(sock_dir / f"kernel-{uuid.uuid4().hex[:8]}")}
+
+
 class KernelSession:
     def __init__(self, store: NotebookStore, path: str):
         self.store = store
@@ -42,11 +55,7 @@ class KernelSession:
             if self.km and await self.km.is_alive():
                 return
             await self._set_status("starting")
-            # Unix-socket transport: local only, no open TCP ports, nothing for other users to reach.
-            sock_dir = Path(tempfile.gettempdir()) / f"copepod-{os.getuid()}"
-            sock_dir.mkdir(mode=0o700, exist_ok=True)
-            self.km = AsyncKernelManager(kernel_name="python3", transport="ipc",
-                                         ip=str(sock_dir / f"kernel-{uuid.uuid4().hex[:8]}"))
+            self.km = AsyncKernelManager(kernel_name="python3", **kernel_transport())
             cwd = str((self.store.root / self.path).parent)
             await self.km.start_kernel(cwd=cwd)
             self.kc = self.km.client()

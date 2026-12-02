@@ -269,6 +269,12 @@ def cmd_kernel(a):
 
 
 def main(argv=None):
+    # Windows consoles/pipes may default to cp1252; cell outputs and our box characters need UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog="copepod", description="CopepodAI workbench")
     p.add_argument("--url", help="workbench URL (default: discovered from .copepod/server.json)")
     sub = p.add_subparsers(dest="cmd", required=True)
