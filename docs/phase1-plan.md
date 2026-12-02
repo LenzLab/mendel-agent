@@ -1,6 +1,6 @@
 # CopepodAI: Phase 1 (v0) Plan
 
-Status: DRAFT, agreed in discussion 2026-12-01. Not started.
+Status: BUILT 2026-12-01 (M0–M5 done; code in `app/`, see `app/README.md`).
 Parent doc: [spec.md](spec.md) (§7, the workbench).
 
 ## Goal
@@ -156,6 +156,17 @@ Week 0 data in this repo together (read counts table + a matplotlib figure).
 Comments/asks/feedback loop, provenance stamps and run log, jupytext pairing,
 long-running jobs, auth/multi-user, containers, MCP, non-Python kernels,
 real-time co-editing of the same cell (Yjs).
+
+## Lessons from the build
+
+- The M4 check (a fresh Claude Code session with only `AGENTS.md`) passed and
+  produced `notebooks/2015_week0_qc.ipynb` live. Its main friction was passing
+  code through the shell: Claude Code's shell guard blocked `{}` in multi-line
+  commands. `--file` fixes most of this; an MCP server (typed tool arguments,
+  no shell) is the stronger fix and is the best argument for adding MCP next.
+- Outputs are written by the server (always-connected client), so closing the
+  browser mid-run loses nothing.
+- Kernels use Unix-socket transport (no TCP ports).
 
 ## Known shortcuts
 

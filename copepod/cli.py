@@ -1,0 +1,355 @@
+"""`copepod` command line: start the workbench, and let agents drive it.
+
+Every command except `serve` talks to a running server. The server URL comes
+from --url, $COPEPOD_URL, or .copepod/server.json in the project (written by
+`copepod serve`), searched upward from the current directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEFAULT_PORT = 8765
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+# ---------- server discovery + HTTP ----------
+def find_server(explicit: str | None) -> str:
+    if explicit:
+        return explicit.rstrip("/")
+    if os.environ.get("COPEPOD_URL"):
+        return os.environ["COPEPOD_URL"].rstrip("/")
+    here = Path.cwd().resolve()
+    for d in [here, *here.parents]:
+        info = d / ".copepod" / "server.json"
+        if info.exists():
+            return json.loads(info.read_text())["url"].rstrip("/")
+    return f"http://127.0.0.1:{DEFAULT_PORT}"
+
+
+def project_root(url: str) -> Path | None:
+    try:
+        return Path(call(url, "GET", "/api/notebooks")["root"])
+    except SystemExit:
+        return None
+
+
+def nb_path(url: str, path: str) -> str:
+    """Accept paths relative to the cwd or to the project root."""
+    root = project_root(url)
+    p = Path(path)
+    if root and not p.is_absolute():
+        cand = (Path.cwd() / p).resolve()
+        if root in cand.parents:
+            return cand.relative_to(root).as_posix()
+    if root and p.is_absolute() and root in p.resolve().parents:
+        return p.resolve().relative_to(root).as_posix()
+    return path
+
+
+def call(url: str, method: str, route: str, body: dict | None = None, query: dict | None = None):
+    full = url + route
+    if query:
+        full += "?" + urllib.parse.urlencode(query)
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(full, data=data, method=method,
+                                 headers={"Content-Type": "application/json"} if data else {})
+    try:
+        with urllib.request.urlopen(req, timeout=3600) as r:
+            return json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("error") or e.reason
+        except Exception:
+            msg = e.reason
+        sys.exit(f"copepod: {msg} (HTTP {e.code})")
+    except urllib.error.URLError as e:
+        sys.exit(f"copepod: can't reach the workbench at {url} ({e.reason}). Is `copepod serve` running?")
+
+
+def q(path: str) -> str:
+    return urllib.parse.quote(path)
+
+
+def read_source(arg: str | None, file: str | None = None) -> str:
+    """Source from --file, '-' (stdin), or the argument itself."""
+    if file:
+        return Path(file).read_text()
+    if arg is None:
+        sys.exit("copepod: give the source as an argument, '-' for stdin, or --file PATH")
+    return sys.stdin.read() if arg == "-" else arg
+
+
+# ---------- printing outputs for agents ----------
+def image_dir() -> Path:
+    d = Path(tempfile.gettempdir()) / "copepod-outputs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def text_of(value) -> str:
+    return "".join(value) if isinstance(value, list) else str(value)
+
+
+def format_outputs(outputs: list, cell_id: str) -> str:
+    lines = []
+    for n, out in enumerate(outputs):
+        t = out.get("output_type")
+        if t == "stream":
+            lines.append(ANSI.sub("", text_of(out.get("text", ""))).rstrip("\n"))
+        elif t == "error":
+            tb = "\n".join(ANSI.sub("", x) for x in out.get("traceback", []))
+            lines.append(tb or f"{out.get('ename')}: {out.get('evalue')}")
+        elif t in ("execute_result", "display_data"):
+            data = out.get("data", {})
+            for mime, ext in (("image/png", "png"), ("image/jpeg", "jpg")):
+                if mime in data:
+                    f = image_dir() / f"{cell_id}-{n}.{ext}"
+                    f.write_bytes(base64.b64decode(text_of(data[mime])))
+                    lines.append(f"[{mime} saved to {f}]")
+            if "image/svg+xml" in data:
+                f = image_dir() / f"{cell_id}-{n}.svg"
+                f.write_text(text_of(data["image/svg+xml"]))
+                lines.append(f"[image/svg+xml saved to {f}]")
+            if "text/plain" in data:
+                lines.append(text_of(data["text/plain"]))
+            elif "text/html" in data:
+                lines.append("[text/html output]")
+    return "\n".join(lines)
+
+
+def print_run(result: dict) -> int:
+    cid = result.get("cell_id")
+    status = result.get("status")
+    count = result.get("execution_count")
+    print(f"── cell {cid}  {status}" + (f"  [{count}]" if count else ""))
+    body = format_outputs(result.get("outputs", []), cid or "cell")
+    if body:
+        print(body)
+    if result.get("error"):
+        print(f"({result['error']})")
+    return 0 if status in ("ok", "queued", "running") else 1
+
+
+def print_notebook(nb_json: dict, show_outputs: bool) -> None:
+    nb = nb_json["notebook"]
+    k = nb_json.get("kernel", {})
+    print(f"# {nb_json['path']}  ({len(nb['cells'])} cells, kernel: {k.get('status', 'none')})")
+    for i, c in enumerate(nb["cells"]):
+        count = c.get("execution_count")
+        label = f"[{count}]" if c["cell_type"] == "code" and count else ""
+        print(f"\n── {i}  {c['id']}  {c['cell_type']} {label}".rstrip())
+        print(text_of(c.get("source", "")))
+        if show_outputs and c.get("outputs"):
+            print("  ⤷ output:")
+            for line in format_outputs(c["outputs"], c["id"]).splitlines():
+                print("    " + line)
+    if nb_json.get("conflicts"):
+        print(f"\nconflicts (researcher kept their version): {', '.join(nb_json['conflicts'])}")
+
+
+# ---------- commands ----------
+def cmd_serve(a):
+    import uvicorn
+    import webbrowser
+    import threading
+
+    from .server import create_app
+
+    root = Path(a.dir).resolve()
+    if not root.is_dir():
+        sys.exit(f"copepod: {root} is not a directory")
+    url = f"http://{a.host}:{a.port}"
+    app = create_app(root)
+    app.state.url = url
+    print(f"copepod: serving notebooks in {root}\ncopepod: open {url}  (API docs: {url}/docs)")
+    if not a.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+
+
+def cmd_ls(a):
+    url = find_server(a.url)
+    res = call(url, "GET", "/api/notebooks")
+    for nb in res["notebooks"]:
+        print(nb["path"])
+
+
+def cmd_cat(a):
+    url = find_server(a.url)
+    res = call(url, "GET", f"/api/notebooks/{q(nb_path(url, a.notebook))}")
+    if a.json:
+        print(json.dumps(res["notebook"], indent=1))
+    else:
+        print_notebook(res, not a.no_outputs)
+
+
+def cmd_new(a):
+    url = find_server(a.url)
+    res = call(url, "POST", "/api/notebooks", {"path": nb_path(url, a.notebook)})
+    print(f"created {res['path']} (first cell: {res['notebook']['cells'][0]['id']})")
+    if a.show:
+        call(url, "POST", "/api/show", {"path": res["path"]})
+
+
+def cmd_add(a):
+    url = find_server(a.url)
+    path = nb_path(url, a.notebook)
+    body = {"cell_type": "markdown" if a.md else "code", "source": read_source(a.source, a.file),
+            "after": a.after, "before": a.before, "index": a.index, "run": a.run}
+    res = call(url, "POST", f"/api/notebooks/{q(path)}/cells", body)
+    print(f"added cell {res['cell']['id']} at index {res['index']}")
+    if a.show:
+        call(url, "POST", "/api/show", {"path": path, "cell": res["cell"]["id"]})
+    if a.run:
+        return print_run(res["run"])
+
+
+def cmd_edit(a):
+    url = find_server(a.url)
+    path = nb_path(url, a.notebook)
+    body = {"run": a.run}
+    if a.source is not None or a.file:
+        body["source"] = read_source(a.source, a.file)
+    elif not (a.md or a.code or a.run):
+        sys.exit("copepod: give the new source (argument, '-' for stdin, or --file), --md/--code, or --run")
+    if a.md:
+        body["cell_type"] = "markdown"
+    if a.code:
+        body["cell_type"] = "code"
+    res = call(url, "PATCH", f"/api/notebooks/{q(path)}/cells/{a.cell}", body)
+    print(f"updated cell {res['cell']['id']}")
+    if a.run:
+        return print_run(res["run"])
+
+
+def cmd_rm(a):
+    url = find_server(a.url)
+    call(url, "DELETE", f"/api/notebooks/{q(nb_path(url, a.notebook))}/cells/{a.cell}")
+    print(f"deleted cell {a.cell}")
+
+
+def cmd_mv(a):
+    url = find_server(a.url)
+    res = call(url, "POST", f"/api/notebooks/{q(nb_path(url, a.notebook))}/cells/{a.cell}/move", {"index": a.index})
+    print(f"moved cell {a.cell} to index {res['index']}")
+
+
+def cmd_run(a):
+    url = find_server(a.url)
+    path = nb_path(url, a.notebook)
+    res = call(url, "POST", f"/api/notebooks/{q(path)}/run",
+               {"cells": a.cells or None, "wait": not a.no_wait, "timeout": a.timeout})
+    rc = 0
+    for r in res["results"]:
+        rc |= print_run(r)
+    return rc
+
+
+def cmd_show(a):
+    url = find_server(a.url)
+    call(url, "POST", "/api/show", {"path": nb_path(url, a.notebook), "cell": a.cell})
+    print("shown")
+
+
+def cmd_kernel(a):
+    url = find_server(a.url)
+    res = call(url, "POST", f"/api/notebooks/{q(nb_path(url, a.notebook))}/kernel/{a.action}")
+    print(f"kernel {a.action}: {res['status']}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="copepod", description="CopepodAI workbench")
+    p.add_argument("--url", help="workbench URL (default: discovered from .copepod/server.json)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("serve", help="start the workbench for a project directory")
+    s.add_argument("dir", nargs="?", default=".")
+    s.add_argument("--port", type=int, default=DEFAULT_PORT)
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--no-browser", action="store_true")
+    s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("ls", help="list notebooks")
+    s.set_defaults(fn=cmd_ls)
+
+    s = sub.add_parser("cat", help="print a notebook: cell ids, sources, outputs")
+    s.add_argument("notebook")
+    s.add_argument("--json", action="store_true", help="raw nbformat JSON")
+    s.add_argument("--no-outputs", action="store_true")
+    s.set_defaults(fn=cmd_cat)
+
+    s = sub.add_parser("new", help="create a notebook")
+    s.add_argument("notebook")
+    s.add_argument("--show", action="store_true", help="also open it in the researcher's browser")
+    s.set_defaults(fn=cmd_new)
+
+    s = sub.add_parser("add", help="add a cell (source as an argument, '-' for stdin, or --file)")
+    s.add_argument("notebook")
+    s.add_argument("source", nargs="?")
+    s.add_argument("--file", metavar="PATH", help="read the cell source from a file")
+    s.add_argument("--md", action="store_true", help="markdown cell")
+    pos = s.add_mutually_exclusive_group()
+    pos.add_argument("--after", metavar="CELL_ID")
+    pos.add_argument("--before", metavar="CELL_ID")
+    pos.add_argument("--index", type=int)
+    s.add_argument("--run", action="store_true", help="run it and print the outputs")
+    s.add_argument("--show", action="store_true", help="scroll the researcher's view to it")
+    s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser("edit", help="replace a cell's source (argument, or '-' for stdin)")
+    s.add_argument("notebook")
+    s.add_argument("cell")
+    s.add_argument("source", nargs="?")
+    s.add_argument("--file", metavar="PATH", help="read the new source from a file")
+    t = s.add_mutually_exclusive_group()
+    t.add_argument("--md", action="store_true", help="change to markdown")
+    t.add_argument("--code", action="store_true", help="change to code")
+    s.add_argument("--run", action="store_true")
+    s.set_defaults(fn=cmd_edit)
+
+    s = sub.add_parser("rm", help="delete a cell")
+    s.add_argument("notebook")
+    s.add_argument("cell")
+    s.set_defaults(fn=cmd_rm)
+
+    s = sub.add_parser("mv", help="move a cell to an index")
+    s.add_argument("notebook")
+    s.add_argument("cell")
+    s.add_argument("index", type=int)
+    s.set_defaults(fn=cmd_mv)
+
+    s = sub.add_parser("run", help="run cells (default: all code cells) and print outputs")
+    s.add_argument("notebook")
+    s.add_argument("cells", nargs="*", metavar="CELL_ID")
+    s.add_argument("--no-wait", action="store_true")
+    s.add_argument("--timeout", type=float, default=600)
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("show", help="jump the researcher's view to a notebook/cell")
+    s.add_argument("notebook")
+    s.add_argument("cell", nargs="?")
+    s.set_defaults(fn=cmd_show)
+
+    for action in ("interrupt", "restart"):
+        s = sub.add_parser(action, help=f"{action} the notebook's kernel")
+        s.add_argument("notebook")
+        s.set_defaults(fn=cmd_kernel, action=action)
+
+    a = p.parse_args(argv)
+    rc = a.fn(a)
+    sys.exit(rc or 0)
+
+
+if __name__ == "__main__":
+    main()

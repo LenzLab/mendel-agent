@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CopepodAI workbench</title>
+  <link rel="stylesheet" href="/static/vendor/codemirror.css">
+  <link rel="stylesheet" href="/static/style.css?v=2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◉</span> CopepodAI <span class="sub">workbench</span></div>
+    <div class="nbtitle" id="nbtitle"></div>
+    <div class="savestate" id="savestate"></div>
+    <div class="conn" id="conn" title="connection to the workbench server"></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-head">
+        <span>Notebooks</span>
+        <button id="new-nb" class="btn small" title="New notebook">+ New</button>
+      </div>
+      <nav id="nblist" class="nblist"></nav>
+    </aside>
+    <main class="main">
+      <div class="toolbar" id="toolbar" hidden>
+        <button class="btn" data-act="add-code" title="Insert code cell below (B)">+ Code</button>
+        <button class="btn" data-act="add-md" title="Insert markdown cell below">+ Markdown</button>
+        <span class="sep"></span>
+        <button class="btn" data-act="run" title="Run cell and advance (Shift+Enter)">▶ Run</button>
+        <button class="btn" data-act="run-all" title="Run all cells">⏵⏵ Run all</button>
+        <button class="btn" data-act="interrupt" title="Interrupt the kernel (I, I)">■ Stop</button>
+        <button class="btn" data-act="restart" title="Restart the kernel (0, 0)">↻ Restart</button>
+        <button class="btn" data-act="clear" title="Clear all outputs">⌫ Clear outputs</button>
+        <span class="grow"></span>
+        <span class="kernel" id="kernel"><span class="dot"></span><span class="label">no kernel</span></span>
+      </div>
+      <div id="notebook" class="notebook">
+        <div class="empty">
+          <h2>No notebook open</h2>
+          <p>Pick one on the left, or create a new one. An agent can open one for you with <code>copepod show</code>.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/vendor/codemirror.js"></script>
+  <script src="/static/vendor/cm-python.js"></script>
+  <script src="/static/vendor/cm-markdown.js"></script>
+  <script src="/static/vendor/cm-matchbrackets.js"></script>
+  <script src="/static/vendor/cm-closebrackets.js"></script>
+  <script src="/static/vendor/marked.js"></script>
+  <script src="/static/vendor/purify.js"></script>
+  <script src="/static/vendor/ansi_up.js"></script>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>
