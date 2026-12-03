@@ -37,11 +37,16 @@ def find_server(explicit: str | None) -> str:
     return f"http://127.0.0.1:{DEFAULT_PORT}"
 
 
+_ROOTS: dict[str, Path | None] = {}
+
+
 def project_root(url: str) -> Path | None:
-    try:
-        return Path(call(url, "GET", "/api/notebooks")["root"])
-    except SystemExit:
-        return None
+    if url not in _ROOTS:
+        try:
+            _ROOTS[url] = Path(call(url, "GET", "/api/notebooks")["root"])
+        except SystemExit:
+            _ROOTS[url] = None
+    return _ROOTS[url]
 
 
 def nb_path(url: str, path: str) -> str:
@@ -91,36 +96,79 @@ def read_source(arg: str | None, file: str | None = None) -> str:
 
 
 # ---------- printing outputs for agents ----------
-def image_dir() -> Path:
-    d = Path(tempfile.gettempdir()) / "mendel-outputs"
+# Images and full tracebacks go to files in the project (.mendel/outputs/) rather than into the
+# agent's context: the agent can open, grep or view them with its own file tools.
+OUTPUTS: Path | None = None  # set per command from the server's project root
+
+
+def output_dir() -> Path:
+    d = OUTPUTS or Path(tempfile.gettempdir()) / "mendel-outputs"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def use_project_outputs(url: str) -> None:
+    global OUTPUTS
+    root = project_root(url)
+    if root:
+        OUTPUTS = root / ".mendel" / "outputs"
+
+
+def shown_path(f: Path) -> str:
+    """Relative to the cwd when that's shorter (it usually is: the agent works in the project)."""
+    try:
+        return f.relative_to(Path.cwd()).as_posix()
+    except ValueError:
+        return str(f)
 
 
 def text_of(value) -> str:
     return "".join(value) if isinstance(value, list) else str(value)
 
 
-def format_outputs(outputs: list, cell_id: str) -> str:
+CELL_LINE = re.compile(r"(?:Cell In\[\d*\]|<ipython-input-[^>]*>), line (\d+)")
+
+
+def summarize_error(out: dict, stem: str) -> str:
+    """One line for the agent: `Name: message (cell line N)`, plus where the full traceback is."""
+    tb = "\n".join(ANSI.sub("", x) for x in out.get("traceback", []))
+    msg = (out.get("evalue") or "").strip().splitlines()
+    line = f"{out.get('ename', 'Error')}: {msg[0][:300] if msg else ''}".rstrip(": ")
+    m = CELL_LINE.search(tb)
+    if m:
+        line += f"  (cell line {m.group(1)})"
+    if tb:
+        f = output_dir() / f"{stem}-traceback.txt"
+        f.write_text(tb + "\n", encoding="utf-8")
+        line += f"\n[full traceback: {shown_path(f)}]"
+    return line
+
+
+def format_outputs(outputs: list, stem: str) -> str:
+    """stem names saved files: <notebook>-<cell id>, so notebooks and re-runs don't collide."""
     lines = []
     for n, out in enumerate(outputs):
         t = out.get("output_type")
         if t == "stream":
             lines.append(ANSI.sub("", text_of(out.get("text", ""))).rstrip("\n"))
         elif t == "error":
-            tb = "\n".join(ANSI.sub("", x) for x in out.get("traceback", []))
-            lines.append(tb or f"{out.get('ename')}: {out.get('evalue')}")
+            lines.append(summarize_error(out, stem))
         elif t in ("execute_result", "display_data"):
             data = out.get("data", {})
+            saved = False
             for mime, ext in (("image/png", "png"), ("image/jpeg", "jpg")):
                 if mime in data:
-                    f = image_dir() / f"{cell_id}-{n}.{ext}"
+                    f = output_dir() / f"{stem}-{n}.{ext}"
                     f.write_bytes(base64.b64decode(text_of(data[mime])))
-                    lines.append(f"[{mime} saved to {f}]")
+                    lines.append(f"[{mime} saved to {shown_path(f)}]")
+                    saved = True
             if "image/svg+xml" in data:
-                f = image_dir() / f"{cell_id}-{n}.svg"
+                f = output_dir() / f"{stem}-{n}.svg"
                 f.write_text(text_of(data["image/svg+xml"]))
-                lines.append(f"[image/svg+xml saved to {f}]")
+                lines.append(f"[image/svg+xml saved to {shown_path(f)}]")
+                saved = True
+            if saved:
+                continue  # the text/plain twin of a figure is just "<Figure size ...>"
             if "text/plain" in data:
                 lines.append(text_of(data["text/plain"]))
             elif "text/html" in data:
@@ -128,12 +176,16 @@ def format_outputs(outputs: list, cell_id: str) -> str:
     return "\n".join(lines)
 
 
-def print_run(result: dict) -> int:
+def file_stem(path: str, cell_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", path.removesuffix(".ipynb")).strip("_") + f"-{cell_id}"
+
+
+def print_run(result: dict, path: str = "") -> int:
     cid = result.get("cell_id")
     status = result.get("status")
     count = result.get("execution_count")
     print(f"── cell {cid}  {status}" + (f"  [{count}]" if count else ""))
-    body = format_outputs(result.get("outputs", []), cid or "cell")
+    body = format_outputs(result.get("outputs", []), file_stem(path, cid or "cell"))
     if body:
         print(body)
     if result.get("error"):
@@ -152,7 +204,7 @@ def print_notebook(nb_json: dict, show_outputs: bool) -> None:
         print(text_of(c.get("source", "")))
         if show_outputs and c.get("outputs"):
             print("  ⤷ output:")
-            for line in format_outputs(c["outputs"], c["id"]).splitlines():
+            for line in format_outputs(c["outputs"], file_stem(nb_json["path"], c["id"])).splitlines():
                 print("    " + line)
     if nb_json.get("conflicts"):
         print(f"\nconflicts (researcher kept their version): {', '.join(nb_json['conflicts'])}")
@@ -175,7 +227,7 @@ def init_project(root: Path) -> list[str]:
     agents = files("mendel").joinpath("agent/AGENTS.md").read_text(encoding="utf-8")
     (mdir / "AGENTS.md").write_text(MANAGED_HEADER + agents, encoding="utf-8")
     done.append("wrote .mendel/AGENTS.md")
-    (mdir / ".gitignore").write_text("server.json\n", encoding="utf-8")
+    (mdir / ".gitignore").write_text("server.json\noutputs/\n", encoding="utf-8")
 
     claude = root / "CLAUDE.md"
     text = claude.read_text(encoding="utf-8") if claude.exists() else ""
@@ -206,6 +258,8 @@ def cmd_init(a):
     for line in init_project(root):
         print(f"mendel: {line}")
     print("mendel: done. Start the workbench with `mendel serve .`")
+    print("mendel: note: Claude Code only applies the pre-approval once you trust this folder. If you\n"
+          "        haven't yet, run `claude` here once and accept the \"trust this folder\" prompt.")
 
 def cmd_serve(a):
     import uvicorn
@@ -231,10 +285,30 @@ def cmd_ls(a):
     res = call(url, "GET", "/api/notebooks")
     for nb in res["notebooks"]:
         print(nb["path"])
+    if not res["notebooks"]:
+        print(f"no notebooks yet in {res['root']} (workbench running at {url}; make one with `mendel new NB`)")
+
+
+def cmd_status(a):
+    url = find_server(a.url)
+    try:
+        with urllib.request.urlopen(url + "/api/notebooks", timeout=5) as r:
+            res = json.loads(r.read())
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        print(f"workbench: not running at {url} ({getattr(e, 'reason', e)})")
+        print("start it from the project root with `mendel serve .`")
+        return 1
+    print(f"workbench: running at {url}")
+    print(f"project:   {res['root']}")
+    print(f"notebooks: {len(res['notebooks'])}")
+    print(f"outputs:   {Path(res['root']) / '.mendel' / 'outputs'}  (saved images and full tracebacks)")
+    print("kernels start in the project root; paths in cells are relative to it ($MENDEL_PROJECT_ROOT)")
+    return 0
 
 
 def cmd_cat(a):
     url = find_server(a.url)
+    use_project_outputs(url)
     res = call(url, "GET", f"/api/notebooks/{q(nb_path(url, a.notebook))}")
     if a.json:
         print(json.dumps(res["notebook"], indent=1))
@@ -252,6 +326,7 @@ def cmd_new(a):
 
 def cmd_add(a):
     url = find_server(a.url)
+    use_project_outputs(url)
     path = nb_path(url, a.notebook)
     body = {"cell_type": "markdown" if a.md else "code", "source": read_source(a.source, a.file),
             "after": a.after, "before": a.before, "index": a.index, "run": a.run}
@@ -260,11 +335,12 @@ def cmd_add(a):
     if a.show:
         call(url, "POST", "/api/show", {"path": path, "cell": res["cell"]["id"]})
     if a.run:
-        return print_run(res["run"])
+        return print_run(res["run"], path)
 
 
 def cmd_edit(a):
     url = find_server(a.url)
+    use_project_outputs(url)
     path = nb_path(url, a.notebook)
     body = {"run": a.run}
     if a.source is not None or a.file:
@@ -278,7 +354,7 @@ def cmd_edit(a):
     res = call(url, "PATCH", f"/api/notebooks/{q(path)}/cells/{a.cell}", body)
     print(f"updated cell {res['cell']['id']}")
     if a.run:
-        return print_run(res["run"])
+        return print_run(res["run"], path)
 
 
 def cmd_rm(a):
@@ -295,12 +371,13 @@ def cmd_mv(a):
 
 def cmd_run(a):
     url = find_server(a.url)
+    use_project_outputs(url)
     path = nb_path(url, a.notebook)
     res = call(url, "POST", f"/api/notebooks/{q(path)}/run",
                {"cells": a.cells or None, "wait": not a.no_wait, "timeout": a.timeout})
     rc = 0
     for r in res["results"]:
-        rc |= print_run(r)
+        rc |= print_run(r, path)
     return rc
 
 
@@ -337,6 +414,9 @@ def main(argv=None):
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--no-browser", action="store_true")
     s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("status", help="is the workbench running? where are the project and its outputs?")
+    s.set_defaults(fn=cmd_status)
 
     s = sub.add_parser("ls", help="list notebooks")
     s.set_defaults(fn=cmd_ls)

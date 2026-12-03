@@ -177,15 +177,20 @@ def create_app(root: str | Path) -> FastAPI:
     async def insert_cell(path: str, body: CellBody):
         note = store.get(path)
         cells = note.nb.cells
-        blank_starter = (len(cells) == 1 and not cells[0].get("source", "").strip()
-                         and not cells[0].get("outputs") and cells[0]["id"] not in note.editing
-                         and body.index is None and not body.after and not body.before)
-        op = await store.apply(path, {"kind": "insert", "index": body.index, "after": body.after,
+        append = body.index is None and not body.after and not body.before
+        trailing_blank = bool(cells) and not cells[-1].get("source", "").strip() and not cells[-1].get("outputs")
+        blank_starter = append and trailing_blank and len(cells) == 1 and cells[0]["id"] not in note.editing
+        index = body.index
+        if append and trailing_blank:
+            # Jupyter leaves an empty cell at the bottom after Shift+Enter. Appending goes above it,
+            # so the blank stays last instead of ending up between the agent's cells.
+            index = len(cells) - 1
+        op = await store.apply(path, {"kind": "insert", "index": index, "after": body.after,
                                       "before": body.before,
                                       "cell": {"cell_type": body.cell_type, "source": body.source}})
         if blank_starter:
             # A fresh notebook's blank starter cell: the agent's first cell replaces it.
-            await store.apply(path, {"kind": "delete", "id": cells[0]["id"]})
+            await store.apply(path, {"kind": "delete", "id": cells[-1]["id"]})
             op["index"] = 0
         note = store.get(path)
         await store.flush(note)
@@ -317,6 +322,16 @@ def create_app(root: str | Path) -> FastAPI:
             f = hub.focus.pop(client, None)
             if f:
                 update_editing(f[0])
+
+    # ---------- project files ----------
+    @app.get("/files/{path:path}", summary="A file from the project (e.g. an HTML report to show in an IFrame)")
+    async def project_file(path: str):
+        full = (store.root / path).resolve()
+        if store.root not in full.parents:
+            raise NotebookError("path escapes the project directory", 403)
+        if not full.is_file():
+            raise NotebookError(f"no file {path}", 404)
+        return FileResponse(full)
 
     # ---------- static UI ----------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

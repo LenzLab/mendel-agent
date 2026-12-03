@@ -9,7 +9,7 @@ def test_init_empty_project(tmp_path):
     assert IMPORT_LINE in (tmp_path / "CLAUDE.md").read_text()
     allow = json.loads((tmp_path / ".claude" / "settings.json").read_text())["permissions"]["allow"]
     assert allow == ["Bash(mendel:*)"]
-    assert (tmp_path / ".mendel" / ".gitignore").read_text().strip() == "server.json"
+    assert (tmp_path / ".mendel" / ".gitignore").read_text().split() == ["server.json", "outputs/"]
 
 
 def test_init_keeps_existing_files_and_is_idempotent(tmp_path):

@@ -129,3 +129,35 @@ def test_agent_edit_of_focused_cell_becomes_suggestion(client):
         nb = client.get("/api/notebooks/f.ipynb").json()
         assert nb["notebook"]["cells"][0]["source"] == "mine"
         assert nb["conflicts"][cid]["source"] == "agent"
+
+
+def test_kernel_starts_in_project_root(client):
+    """Paths in cells are relative to the project, whatever folder the notebook is in."""
+    (client.root / "data").mkdir()
+    (client.root / "data" / "x.txt").write_text("hi")
+    client.post("/api/notebooks", json={"path": "analysis/deep/qc.ipynb"})
+    r = client.post("/api/notebooks/analysis/deep/qc.ipynb/cells", json={
+        "source": "import os\nprint(open('data/x.txt').read(), os.getcwd() == os.environ['MENDEL_PROJECT_ROOT'])",
+        "run": True})
+    assert r.json()["run"]["outputs"][0]["text"].split() == ["hi", "True"]
+
+
+def test_append_goes_above_trailing_blank_cell(client):
+    """After Shift+Enter the researcher has an empty last cell; agent cells go above it."""
+    client.post("/api/notebooks", json={"path": "b.ipynb", "cells": [{"source": "a = 1"}, {"source": ""}]})
+    for src in ("first", "second"):
+        assert client.post("/api/notebooks/b.ipynb/cells", json={"source": src}).status_code == 201
+    cells = client.get("/api/notebooks/b.ipynb").json()["notebook"]["cells"]
+    assert [c["source"] for c in cells] == ["a = 1", "first", "second", ""]
+    # explicit positions are left alone
+    client.post("/api/notebooks/b.ipynb/cells", json={"source": "end", "index": 99})
+    assert client.get("/api/notebooks/b.ipynb").json()["notebook"]["cells"][-1]["source"] == "end"
+
+
+def test_project_files_are_served_but_nothing_outside(client):
+    (client.root / "results").mkdir()
+    (client.root / "results" / "report.html").write_text("<h1>QC</h1>")
+    r = client.get("/files/results/report.html")
+    assert r.status_code == 200 and r.text == "<h1>QC</h1>" and r.headers["content-type"].startswith("text/html")
+    assert client.get("/files/results/missing.html").status_code == 404
+    assert client.get("/files/%2E%2E/%2E%2E/etc/passwd").status_code in (403, 404)
