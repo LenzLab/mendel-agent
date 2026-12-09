@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from watchfiles import Change, awatch
 
+from . import __version__
 from .kernels import KernelPool
 from .model import NotebookError, NotebookStore, SKIP_DIRS
 
@@ -106,9 +107,20 @@ def create_app(root: str | Path) -> FastAPI:
                 except Exception as e:  # keep watching no matter what
                     print(f"mendel: watcher error on {p}: {e}")
 
+    async def update_checks():
+        # Release checks run here, off the CLI's path: commands only read the cached result.
+        from .update import CHECK_EVERY, refresh_if_stale
+        while True:
+            try:
+                await asyncio.to_thread(refresh_if_stale)
+            except Exception:
+                pass
+            await asyncio.sleep(CHECK_EVERY / 4)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         watcher = asyncio.create_task(watch())
+        checker = asyncio.create_task(update_checks()) if app.state.url else None
         info = store.root / ".mendel" / "server.json"
         if app.state.url:
             info.parent.mkdir(exist_ok=True)
@@ -117,12 +129,14 @@ def create_app(root: str | Path) -> FastAPI:
             yield
         finally:
             watcher.cancel()
+            if checker:
+                checker.cancel()
             await store.flush_all()
             await kernels.shutdown_all()
             if app.state.url and info.exists():
                 info.unlink()
 
-    app = FastAPI(title="Mendel workbench", version="0.0.1", lifespan=lifespan,
+    app = FastAPI(title="Mendel workbench", version=__version__, lifespan=lifespan,
                   description="Live Jupyter notebooks shared by a researcher (browser) and an agent (this API).")
     app.state.url = None
     app.state.store, app.state.kernels = store, kernels

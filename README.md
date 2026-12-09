@@ -21,8 +21,22 @@ mendel init        # adds .mendel/AGENTS.md, links it from CLAUDE.md, pre-approv
 mendel serve .     # opens http://127.0.0.1:8765
 ```
 
-Upgrade: `uv tool upgrade mendel-agent`, then `mendel init` again (it only
-rewrites files in `.mendel/`; your CLAUDE.md and settings are only appended to).
+Upgrade: `uv tool upgrade mendel-agent`, then **run `mendel init` again in every
+project that uses mendel**, so each project's agent instructions match the new
+version (it only rewrites files in `.mendel/`; your CLAUDE.md and settings are
+only appended to).
+
+Update notices: while `mendel serve` is running it checks for new releases in
+the background (about once a day). Other `mendel` commands only read that result,
+so they never wait on the network, and print a one-line notice at most once a day. `mendel init` also adds a Claude Code `SessionStart` hook
+(`mendel check-update --hook`), so the agent tells you at the start of a session
+when there's a new release or when this project's agent files are behind the
+installed mendel. Run `mendel check-update` yourself any time; set
+`MENDEL_NO_UPDATE_CHECK=1` to turn checks off.
+
+Releasing: bump `version` in `pyproject.toml` and `mendel/__init__.py`, then push
+a matching tag (`git tag v0.1.0 && git push origin v0.1.0`). The update check
+looks for `vX.Y.Z` tags on the repo.
 
 Every `.ipynb` under the folder you serve appears in the sidebar (hidden
 folders and `.ipynb_checkpoints` are skipped). Kernels run in Mendel's own

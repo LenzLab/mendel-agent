@@ -69,3 +69,14 @@ mendel interrupt NB / restart NB       # stop a running cell / fresh kernel
 - Keep cells small; one idea per cell, so the researcher can re-run pieces.
 - Use `show` when you want them to look at something, and say why in a
   markdown cell next to it.
+
+## Updates
+
+At session start a hook runs `mendel check-update --hook`; if it reports a
+newer mendel or out-of-date agent files, tell the researcher and offer to
+upgrade. An upgrade is two steps, and the second is easy to forget:
+
+1. `uv tool upgrade mendel-agent`
+2. `mendel init` in **this project and every other project that uses mendel**,
+   so each one's `.mendel/AGENTS.md` (these instructions) matches the new
+   version. Recommend this every time mendel is upgraded.
