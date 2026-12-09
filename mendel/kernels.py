@@ -56,8 +56,12 @@ class KernelSession:
                 return
             await self._set_status("starting")
             self.km = AsyncKernelManager(kernel_name="python3", **kernel_transport())
-            cwd = str((self.store.root / self.path).parent)
-            await self.km.start_kernel(cwd=cwd)
+            # Kernels start in the project root (not the notebook's folder, as Jupyter does), so a
+            # path means the same thing to the researcher, the agent and the CLI, and notebooks
+            # keep working when moved between folders. Code that must not depend on the cwd can
+            # use $MENDEL_PROJECT_ROOT.
+            root = str(self.store.root)
+            await self.km.start_kernel(cwd=root, env={**os.environ, "MENDEL_PROJECT_ROOT": root})
             self.kc = self.km.client()
             self.kc.start_channels()
             await self.kc.wait_for_ready(timeout=60)

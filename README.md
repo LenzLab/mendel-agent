@@ -40,7 +40,11 @@ looks for `vX.Y.Z` tags on the repo.
 
 Every `.ipynb` under the folder you serve appears in the sidebar (hidden
 folders and `.ipynb_checkpoints` are skipped). Kernels run in Mendel's own
-Python environment, which includes pandas and matplotlib.
+Python environment, which includes pandas and matplotlib. They start in the
+project root, whichever folder the notebook is in, so `pd.read_csv("data/x.csv")`
+works from any notebook; `$MENDEL_PROJECT_ROOT` holds the root. (Plain Jupyter
+starts kernels in the notebook's folder instead.) Figures and full error
+tracebacks the CLI saves for agents go to `.mendel/outputs/` (git-ignored).
 
 ## For agents
 
@@ -84,6 +88,10 @@ uv run pytest
 `test_model.py` covers the ops and merge rules, `test_api.py` covers REST and
 real kernels, and `test_browser.py` covers a researcher and an agent in the same
 notebook (Playwright). Browser tests skip themselves if no browser is installed.
+
+End-to-end agent runs (a real Claude agent in a clean-room install, with asserts,
+screenshots and an HTML report per run) are in [`harness/`](harness/README.md):
+`uv run python -m harness run`.
 
 ## Not yet
 

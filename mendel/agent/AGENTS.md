@@ -12,6 +12,7 @@ server automatically from `.mendel/server.json`.
 ## Commands
 
 ```
+mendel status                          # is the workbench running? project root, outputs folder
 mendel ls                              # list notebooks
 mendel cat NB                          # cells with ids, sources and outputs (read this first)
 mendel new NB --show                   # create a notebook and open it on the researcher's screen
@@ -35,8 +36,24 @@ mendel interrupt NB / restart NB       # stop a running cell / fresh kernel
 
 - **One shared kernel per notebook.** Variables you define are visible to the
   researcher's cells and vice versa. `restart` wipes them, so ask first.
-- **`--run` waits** and prints text outputs. Images are saved to files and
-  their paths printed, so you can look at the figures you make.
+- **Kernels start in the project root**, whichever folder the notebook is in.
+  Write paths in cells relative to the project root (`pd.read_csv("data/x.csv")`
+  works from `analysis/qc.ipynb`), and never paste in absolute paths: the
+  notebook has to work on the researcher's machine too. `$MENDEL_PROJECT_ROOT`
+  holds the root if you need it.
+- **`--run` waits** and prints text outputs. Images are saved to
+  `.mendel/outputs/` and their paths printed. Open them and check your figures
+  before you describe them.
+- **Show results natively in the notebook.** When a tool writes an HTML report
+  (MultiQC, FastQC, ...), read its data files (e.g. MultiQC's
+  `multiqc_data/*.txt` or `multiqc_data.json`) with pandas and show the numbers
+  that matter as tables and matplotlib plots, with a markdown cell saying what
+  they mean. Don't embed the HTML report. If the researcher wants the full
+  report, give its path; the workbench serves project files at
+  `/files/<path from project root>`, so they can open it in a new tab.
+- **Errors come back as one line**, e.g.
+  `FileNotFoundError: ... (cell line 2)`, plus the path of the full traceback in
+  `.mendel/outputs/`. Read or grep that file when the one line isn't enough.
 - **Errors stop the run** (like Jupyter): cells queued after a failing cell
   are reported as `aborted`.
 - **The researcher's typing wins.** If you edit a cell they're typing in, you
