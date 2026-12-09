@@ -9,7 +9,9 @@ def test_init_empty_project(tmp_path):
     assert IMPORT_LINE in (tmp_path / "CLAUDE.md").read_text()
     allow = json.loads((tmp_path / ".claude" / "settings.json").read_text())["permissions"]["allow"]
     assert allow == ["Bash(mendel:*)"]
-    assert (tmp_path / ".mendel" / ".gitignore").read_text().strip() == "server.json"
+    assert (tmp_path / ".mendel" / ".gitignore").read_text().split() == ["server.json", "upgrade-notes.json"]
+    assert (tmp_path / ".mendel" / "DATASETS.md").read_text().count("15 MB") >= 1
+    assert (tmp_path / ".mendel" / "UPGRADING.md").exists()
 
 
 def test_init_keeps_existing_files_and_is_idempotent(tmp_path):
@@ -17,7 +19,8 @@ def test_init_keeps_existing_files_and_is_idempotent(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}, "x": 1}))
     init_project(tmp_path)
-    assert init_project(tmp_path) == ["wrote .mendel/AGENTS.md"]  # second run changes nothing else
+    assert init_project(tmp_path) == [  # second run changes nothing else
+        "wrote .mendel/AGENTS.md, .mendel/DATASETS.md, .mendel/UPGRADING.md"]
     claude = (tmp_path / "CLAUDE.md").read_text()
     assert claude.startswith("# My project\nkeep me\n") and claude.count(IMPORT_LINE) == 1
     data = json.loads((tmp_path / ".claude" / "settings.json").read_text())

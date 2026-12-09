@@ -178,3 +178,29 @@ def test_keyboard_works_after_clicking_a_button(server, page):
     page.keyboard.press("Shift+Enter")
     page.wait_for_selector(".output pre:text('hi')", timeout=30000)
     assert page.evaluate("document.querySelectorAll('.cell')[1].classList.contains('selected')")
+
+
+def test_datasets_sidebar_view_and_load(server, page):
+    url, root = server
+    from mendel import datasets as ds
+
+    d = root / "datasets" / "ctd-2024"
+    d.mkdir(parents=True)
+    (d / "station_A1.csv").write_text("depth_m,temp_c\n5,8.1\n10,7.4\n")
+    ds.new_card(root, "ctd-2024", title="CTD casts, 2024 cruise", kind="provided", storage="repo",
+                added_by="A. Researcher")
+    api(url, "POST", "/api/notebooks", {"path": "t9.ipynb", "cells": [{"source": "1"}]})
+    open_nb(page, url, "t9.ipynb")
+    page.wait_for_selector("#dslist .item:has-text('CTD casts, 2024 cruise')")
+    # a new card written on disk appears live (watcher)
+    ds.new_card(root, "sst-request", kind="external", source_url="https://example.org/sst")
+    page.wait_for_selector("#dslist .item:has-text('Sst request') .badge.s-requested", timeout=5000)
+    # the agent opens a card on the researcher's screen
+    api(url, "POST", "/api/show", {"dataset": "ctd-2024"})
+    page.wait_for_selector(".ds-card h1:text('CTD casts, 2024 cruise')", timeout=5000)
+    page.wait_for_selector(".ds-preview th:text('temp_c')")
+    assert "A. Researcher" in page.inner_text(".ds-meta")
+    page.click("#ds-load")
+    page.wait_for_function("location.hash === '#/t9.ipynb'")
+    page.wait_for_function("document.querySelectorAll('.cell').length === 2")
+    assert "datasets/ctd-2024/station_A1.csv" in cell_sources(page)[1]

@@ -53,6 +53,23 @@ mendel interrupt NB / restart NB       # stop a running cell / fresh kernel
 - Use `show` when you want them to look at something, and say why in a
   markdown cell next to it.
 
+## Data: every dataset gets a card
+
+**Whenever the researcher gives you data, points you at data, or asks you to get
+data, register it as a dataset before (or while) you use it.** Read
+`.mendel/DATASETS.md` first: it has the rules (what to record, and when to ask
+the researcher where large data should be stored). In short:
+
+```
+mendel datasets ls                      # what's registered (and what has problems)
+mendel datasets new ID --kind external --source-url URL   # card for a request, before fetching
+mendel datasets check [--update]        # validate; --update records sizes and checksums
+mendel show --dataset ID                # open a card on the researcher's screen
+```
+
+If `mendel add`/`edit` warns that a cell reads data with no card, it has
+recorded a TODO card: tell the researcher, and fill it in with them.
+
 ## Updates
 
 At session start a hook runs `mendel check-update --hook`; if it reports a
@@ -63,3 +80,7 @@ upgrade. An upgrade is two steps, and the second is easy to forget:
 2. `mendel init` in **this project and every other project that uses mendel**,
    so each one's `.mendel/AGENTS.md` (these instructions) matches the new
    version. Recommend this every time mendel is upgraded.
+
+After an upgrade the hook tells you which sections of `.mendel/UPGRADING.md`
+are new. Explain them to the researcher briefly, offer the setup steps, then run
+`mendel check-update --ack`.

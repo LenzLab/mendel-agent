@@ -22,6 +22,10 @@
     mode: "command",     // "command" | "edit"
     kernel: "none",
     pendingShow: null,   // {path, cell} to reveal after the next snapshot
+    datasets: [],        // dataset cards (from /api/datasets)
+    unregistered: [],    // data files under datasets/ with no card
+    dataset: null,       // open dataset card path
+    lastNotebook: null,  // where "Load in notebook" puts its cell
     dirty: false,
   };
   const pendingEdits = new Map(); // cell id -> timer
@@ -58,6 +62,7 @@
       $("#conn").className = "conn up";
       $("#conn").title = "connected";
       loadList();
+      loadDatasets();
       if (S.path) send({ type: "open", path: S.path });
     };
     ws.onclose = () => {
@@ -109,6 +114,8 @@
         if (Object.keys(S.conflicts).length) toast("The agent suggested a change to a cell you're editing");
         break;
       case "show": show(m.path, m.cell); break;
+      case "datasets": loadDatasets(); break;
+      case "show_dataset": location.hash = "#dataset/" + m.path; break;
       case "created": location.hash = "#/" + m.path; break;
       case "deleted":
         if (m.path === S.path) { location.hash = ""; closeNotebook(); toast(`${m.path} was deleted`); }
@@ -163,9 +170,195 @@
     send({ type: "create", path: name });
   };
 
+  // ---------------- datasets ----------------
+  const STATUS_LABEL = { requested: "requested", fetching: "fetching", available: "available", failed: "failed",
+    withdrawn: "withdrawn", todo: "to induct", invalid: "invalid" };
+  const fmtBytes = n => {
+    if (n == null) return "";
+    const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return i ? `${n.toFixed(1)} ${u[i]}` : `${n} B`;
+  };
+
+  async function loadDatasets() {
+    try {
+      const r = await fetch("/api/datasets");
+      const d = await r.json();
+      S.datasets = d.cards || []; S.unregistered = d.unregistered || [];
+    } catch { return; }
+    renderDatasets();
+    if (S.dataset) renderDataset(S.dataset);
+  }
+
+  function dsItem(c) {
+    const a = document.createElement("a");
+    const warn = c.problems.length && c.status !== "todo";
+    a.className = "item ds" + (c.path === S.dataset ? " active" : "");
+    a.href = "#dataset/" + c.path;
+    a.title = c.path + (c.problems.length ? "\n" + c.problems.join("\n") : "");
+    a.innerHTML = `<span class="name">${esc(c.title)}</span>` +
+      (warn ? '<span class="warndot" title="has problems"></span>' : "") +
+      `<span class="badge s-${esc(c.status)}">${esc(STATUS_LABEL[c.status] || c.status)}</span>`;
+    return a;
+  }
+
+  function renderDatasets() {
+    const nav = $("#dslist");
+    nav.innerHTML = "";
+    const todo = S.datasets.filter(c => c.status === "todo");
+    const rest = S.datasets.filter(c => c.status !== "todo");
+    $("#ds-count").textContent = S.datasets.length ? String(S.datasets.length) : "";
+    if (!S.datasets.length && !S.unregistered.length) {
+      nav.innerHTML = '<div class="none">No datasets yet. Give the agent some data, or ask it to fetch some.</div>';
+      return;
+    }
+    const folder = label => { const f = document.createElement("div"); f.className = "folder"; f.textContent = label; nav.appendChild(f); };
+    if (todo.length) { folder("To induct"); todo.forEach(c => nav.appendChild(dsItem(c))); }
+    let lastDir = null;
+    for (const c of rest) {
+      const parts = c.path.split("/"); parts.pop();
+      if (parts.length && parts[parts.length - 1] && c.path.endsWith("/dataset.md")) parts.pop();
+      const dir = parts.join("/");
+      if (dir !== lastDir && dir && dir !== "datasets") folder(dir.replace(/^datasets\//, "") + "/");
+      lastDir = dir;
+      nav.appendChild(dsItem(c));
+    }
+    if (S.unregistered.length) {
+      const u = document.createElement("div");
+      u.className = "none unreg";
+      u.title = S.unregistered.join("\n");
+      u.textContent = `${S.unregistered.length} unregistered file${S.unregistered.length > 1 ? "s" : ""} in datasets/`;
+      nav.appendChild(u);
+    }
+  }
+
+  function openDataset(path) {
+    if (S.path) { flushAllEdits(); closeNotebook(); }
+    S.dataset = path;
+    nbEl.hidden = true;
+    $("#dsview").hidden = false;
+    $("#nbtitle").textContent = path;
+    renderDatasets();
+    renderDataset(path);
+  }
+
+  function closeDataset() {
+    if (!S.dataset) return;
+    S.dataset = null;
+    $("#dsview").hidden = true;
+    $("#dsview").innerHTML = "";
+    nbEl.hidden = false;
+    $("#nbtitle").textContent = "";
+    renderDatasets();
+  }
+
+  async function renderDataset(path) {
+    const view = $("#dsview");
+    let c;
+    try {
+      const r = await fetch("/api/datasets/" + path.split("/").map(encodeURIComponent).join("/"));
+      if (!r.ok) { view.innerHTML = `<div class="empty"><h2>Dataset not found</h2><p>${esc(path)}</p></div>`; return; }
+      c = await r.json();
+    } catch { return; }
+    if (S.dataset !== path) return;
+    const m = c.meta || {}, src = m.source || {};
+    const link = u => /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>` : esc(u);
+    const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "";
+    const val = v => Array.isArray(v) ? v.map(esc).join(", ") : esc(typeof v === "object" ? JSON.stringify(v) : v);
+    const files = c.files.slice(0, 200).map(f =>
+      `<li><button class="filebtn" data-file="${esc(f.path)}">${esc(f.path.replace(/^datasets\//, ""))}</button><span class="size">${fmtBytes(f.bytes)}</span></li>`).join("") +
+      (c.files.length > 200 ? `<li class="more">… and ${c.files.length - 200} more</li>` : "") +
+      c.remote.map(u => `<li>${link(u)} <span class="size">remote</span></li>`).join("");
+    view.innerHTML = `
+      <div class="ds-card">
+        <div class="ds-top">
+          <h1>${esc(c.title)}</h1>
+          <span class="badge s-${esc(c.status)}">${esc(STATUS_LABEL[c.status] || c.status)}</span>
+          <span class="grow"></span>
+          <button class="btn" id="ds-load" ${c.files.length ? "" : "disabled"}
+            title="Insert a cell that loads this data">Load in ${esc(S.lastNotebook ? S.lastNotebook.split("/").pop() : "notebook")}</button>
+        </div>
+        <div class="ds-path">${esc(c.path)} · id <code>${esc(c.id)}</code></div>
+        ${c.problems.length ? `<div class="ds-problems"><b>${c.status === "todo" ? "To do" : "Problems"}</b><ul>${c.problems.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
+        <table class="ds-meta">
+          ${row("Kind", esc(m.kind || ""))}
+          ${row("Source", [src.type && esc(src.type), src.provider && esc(src.provider), src.url && link(src.url)].filter(Boolean).join(" · "))}
+          ${row("Query", src.query && `<code>${esc(src.query)}</code>`)}
+          ${row("Version", src.version && esc(src.version))}
+          ${row("Citation", src.citation && esc(src.citation))}
+          ${row("DOI", src.doi && link(String(src.doi).startsWith("http") ? src.doi : "https://doi.org/" + src.doi))}
+          ${row("License", src.license && esc(src.license))}
+          ${row("Fetched by", src.method && `<code>${esc(src.method)}</code>`)}
+          ${row("Added by", esc(m.added_by || ""))}
+          ${row("Added", esc(m.added_at || ""))}
+          ${row("Accessed", esc(m.accessed_at || ""))}
+          ${row("Storage", esc(m.storage || ""))}
+          ${row("Derived from", m.derived_from && m.derived_from.length && val(m.derived_from))}
+          ${row("Sensitivity", m.sensitivity && m.sensitivity !== "public" && `<b>${esc(m.sensitivity)}</b>`)}
+          ${row("Tags", m.tags && m.tags.length && val(m.tags))}
+        </table>
+        <h3>Files <span class="size">${c.files.length} local · ${fmtBytes(c.bytes)}</span></h3>
+        <ul class="ds-files">${files || '<li class="more">none</li>'}</ul>
+        <div id="ds-preview" class="ds-preview"></div>
+        <div class="ds-body md">${DOMPurify.sanitize(marked.parse(c.body || ""))}</div>
+      </div>`;
+    view.querySelectorAll(".filebtn").forEach(b => (b.onclick = () => showPreview(c, b.dataset.file)));
+    $("#ds-load").onclick = () => loadInNotebook(c);
+    if (c.files.length) showPreview(c, c.files[0].path);
+  }
+
+  async function showPreview(c, file) {
+    const box = $("#ds-preview");
+    $("#dsview").querySelectorAll(".filebtn").forEach(b => b.classList.toggle("on", b.dataset.file === file));
+    box.innerHTML = '<div class="more">loading preview…</div>';
+    let p;
+    try {
+      const r = await fetch(`/api/datasets/${c.path.split("/").map(encodeURIComponent).join("/")}/preview?file=${encodeURIComponent(file)}`);
+      p = await r.json();
+    } catch { box.innerHTML = ""; return; }
+    const head = `<div class="pv-title">${esc(file.split("/").pop())}</div>`;
+    if (p.kind === "table") {
+      box.innerHTML = head + `<div class="pv-scroll"><table><thead><tr>${p.header.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` +
+        `<tbody>${p.rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    } else if (p.kind === "text") {
+      box.innerHTML = head + `<pre>${esc(p.text)}</pre>`;
+    } else {
+      box.innerHTML = head + `<div class="more">${esc(p.note || "no preview")}</div>`;
+    }
+  }
+
+  function loadSnippet(file, nbPath) {
+    const up = nbPath.split("/").length - 1;
+    const rel = "../".repeat(up) + file;
+    const ext = (file.match(/\.[^.\/]+$/) || [""])[0].toLowerCase();
+    const q = JSON.stringify(rel);
+    if ([".csv", ".txt"].includes(ext)) return `import pandas as pd\ndf = pd.read_csv(${q})\ndf.head()`;
+    if (ext === ".tsv") return `import pandas as pd\ndf = pd.read_csv(${q}, sep="\\t")\ndf.head()`;
+    if ([".xlsx", ".xls"].includes(ext)) return `import pandas as pd\ndf = pd.read_excel(${q})\ndf.head()`;
+    if (ext === ".parquet") return `import pandas as pd\ndf = pd.read_parquet(${q})\ndf.head()`;
+    if ([".json", ".geojson"].includes(ext)) return `import json\nwith open(${q}) as f:\n    data = json.load(f)`;
+    if ([".nc", ".nc4", ".h5", ".hdf5"].includes(ext)) return `import xarray as xr\nds = xr.open_dataset(${q})\nds`;
+    return `path = ${q}`;
+  }
+
+  async function loadInNotebook(c) {
+    const nb = S.lastNotebook;
+    if (!nb) { toast("Open a notebook first, then come back to load this dataset into it"); return; }
+    const file = $("#dsview .filebtn.on")?.dataset.file || c.files[0].path;
+    const source = `# dataset: ${c.id} (${c.path})\n` + loadSnippet(file, nb);
+    const r = await fetch(`/api/notebooks/${nb.split("/").map(encodeURIComponent).join("/")}/cells`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) });
+    if (!r.ok) { toast("Couldn't add the cell: " + ((await r.json()).error || r.status)); return; }
+    const cell = (await r.json()).cell;
+    S.pendingShow = { path: nb, cell: cell.id };
+    location.hash = "#/" + nb;
+  }
+
   // ---------------- open / close ----------------
   function openNotebook(path) {
     if (S.path === path) return;
+    closeDataset();
+    S.lastNotebook = path;
     flushAllEdits();
     closeNotebook();
     S.path = path;
@@ -190,7 +383,10 @@
   }
 
   function routeFromHash() {
-    const p = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
+    const h = decodeURIComponent(location.hash);
+    if (h.startsWith("#dataset/")) { openDataset(h.slice("#dataset/".length)); return; }
+    closeDataset();
+    const p = h.replace(/^#\/?/, "");
     if (p) openNotebook(p); else if (S.path) closeNotebook();
   }
   window.addEventListener("hashchange", routeFromHash);

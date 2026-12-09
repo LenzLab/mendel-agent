@@ -19,6 +19,7 @@
 html, body { margin: 0; height: 100%; }
 body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); display: flex; flex-direction: column; }
 code, pre { font-family: var(--mono); }
+[hidden] { display: none !important; }
 
 /* ---- top bar ---- */
 .topbar { display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 46px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
@@ -116,6 +117,45 @@ code, pre { font-family: var(--mono); }
 .conflict .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .conflict .msg { flex: 1; min-width: 200px; }
 .conflict pre { margin: 6px 0 2px; background: #fff; border: 1px solid #f0d9b5; border-radius: 4px; padding: 6px 8px; white-space: pre-wrap; font-size: 12.5px; }
+
+/* ---- datasets ---- */
+.ds-head { border-top: 1px solid var(--line); margin-top: 6px; }
+.side-head .count { font-weight: 400; }
+.sidebar .nblist { flex: 0 1 auto; }
+.dslist { flex: 1 1 auto; }
+.nblist .item .badge, .ds-top .badge { font-size: 10.5px; padding: 0 6px; border-radius: 9px; background: #e4e4dd; color: var(--muted); white-space: nowrap; font-weight: 500; }
+.badge.s-available { background: var(--accent-soft); color: var(--accent); }
+.badge.s-requested, .badge.s-fetching, .badge.s-todo { background: var(--warn-soft); color: var(--warn); }
+.badge.s-failed, .badge.s-invalid { background: var(--err-soft); color: var(--err); }
+.warndot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+.nblist .unreg { color: var(--warn); }
+.dsview { flex: 1; overflow: auto; padding: 24px 28px 15vh; }
+.ds-card { max-width: 900px; margin: 0 auto; }
+.ds-top { display: flex; align-items: center; gap: 10px; }
+.ds-top h1 { font-size: 21px; margin: 0; }
+.ds-top .grow { flex: 1; }
+.ds-path { color: var(--muted); font-size: 12.5px; font-family: var(--mono); margin: 2px 0 14px; }
+.ds-problems { background: var(--warn-soft); border: 1px solid #f0c98d; border-radius: 6px; padding: 6px 12px; font-size: 13px; margin-bottom: 14px; }
+.ds-problems ul { margin: 4px 0; padding-left: 18px; }
+.ds-meta { border-collapse: collapse; font-size: 13px; margin-bottom: 8px; }
+.ds-meta th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 16px 3px 0; vertical-align: top; white-space: nowrap; }
+.ds-meta td { padding: 3px 0; word-break: break-word; }
+.ds-card h3 { font-size: 14px; margin: 16px 0 6px; }
+.ds-card .size { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+.ds-files { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; font-size: 13px; }
+.ds-files li { padding: 1px 0; }
+.ds-files .more, .ds-preview .more { color: var(--muted); font-size: 12.5px; }
+.filebtn { font: inherit; font-family: var(--mono); font-size: 12.5px; background: none; border: 0; padding: 1px 4px; border-radius: 4px; cursor: pointer; color: var(--ink); }
+.filebtn:hover { background: #ecece6; }
+.filebtn.on { background: var(--accent-soft); color: var(--accent); }
+.ds-preview { margin: 10px 0 18px; }
+.pv-title { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.pv-scroll { overflow: auto; max-height: 340px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ds-preview table { border-collapse: collapse; font-size: 12.5px; font-family: var(--mono); }
+.ds-preview th, .ds-preview td { border-bottom: 1px solid var(--line); padding: 3px 10px; white-space: nowrap; text-align: left; }
+.ds-preview thead th { background: #f0f0eb; position: sticky; top: 0; }
+.ds-preview pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; max-height: 340px; overflow: auto; font-size: 12.5px; margin: 0; }
+.ds-body { border-top: 1px solid var(--line); padding-top: 6px; }
 
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #2b2b28; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.2); z-index: 50; max-width: 80vw; }
 

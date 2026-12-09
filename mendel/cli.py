@@ -162,6 +162,7 @@ def print_notebook(nb_json: dict, show_outputs: bool) -> None:
 
 IMPORT_LINE = "@.mendel/AGENTS.md"
 ALLOW_RULE = "Bash(mendel:*)"
+AGENT_FILES = ("AGENTS.md", "DATASETS.md", "UPGRADING.md")
 MANAGED_HEADER = "<!-- Managed by `mendel init`: edits here are overwritten on the next init/upgrade. Put project notes in CLAUDE.md. -->\n"
 HOOK_CMD = "mendel check-update --hook"
 
@@ -170,16 +171,25 @@ def init_project(root: Path) -> list[str]:
     """Install Mendel's agent files into a project. Safe to re-run (it is also the upgrade path)."""
     from importlib.resources import files
 
-    from .update import installed_version
+    from .update import installed_version, newer, project_files_version, record_upgrade
 
     done = []
     mdir = root / ".mendel"
     mdir.mkdir(exist_ok=True)
-    agents = files("mendel").joinpath("agent/AGENTS.md").read_text(encoding="utf-8")
-    (mdir / "AGENTS.md").write_text(
-        MANAGED_HEADER + f"<!-- mendel-agent v{installed_version()} -->\n\n" + agents, encoding="utf-8")
-    done.append("wrote .mendel/AGENTS.md")
-    (mdir / ".gitignore").write_text("server.json\n", encoding="utf-8")
+    had_files = (mdir / "AGENTS.md").exists()
+    previous = project_files_version(root) if had_files else None
+    current = installed_version()
+    stamp = MANAGED_HEADER + f"<!-- mendel-agent v{current} -->\n\n"
+    for name in AGENT_FILES:
+        text = files("mendel").joinpath(f"agent/{name}").read_text(encoding="utf-8")
+        (mdir / name).write_text(stamp + text, encoding="utf-8")
+    done.append("wrote .mendel/" + ", .mendel/".join(AGENT_FILES))
+    if had_files and (previous is None or newer(current, previous)):
+        notes = record_upgrade(root, previous or "0.0.0", current)
+        if notes:
+            done.append(f"upgraded from {previous or 'an older mendel'} to {current}; what's new is in "
+                        ".mendel/UPGRADING.md (the agent will walk you through it next session)")
+    (mdir / ".gitignore").write_text("server.json\nupgrade-notes.json\n", encoding="utf-8")
 
     claude = root / "CLAUDE.md"
     text = claude.read_text(encoding="utf-8") if claude.exists() else ""
@@ -223,8 +233,12 @@ def cmd_init(a):
 
 
 def cmd_check_update(a):
-    from .update import installed_version, messages
+    from .update import ack_upgrade, find_project, installed_version, messages, pending_upgrade
 
+    if a.ack:
+        root = find_project()
+        print("mendel: upgrade notes acknowledged" if root and ack_upgrade(root) else "mendel: nothing pending")
+        return 0
     msgs = messages(force=not a.hook)
     if a.hook:
         # Claude Code adds SessionStart stdout to the agent's context: address the agent.
@@ -232,6 +246,21 @@ def cmd_check_update(a):
             print("[mendel update check] Tell the researcher, and offer to run the commands for them:")
             for m in msgs:
                 print(f"- {m}")
+        root = find_project()
+        if root:
+            up = pending_upgrade(root)
+            if up:
+                print(f"[mendel upgrade] This project was upgraded from mendel {up['from']} to {up['to']}. "
+                      f"Read the sections of .mendel/UPGRADING.md newer than v{up['from']}, explain what's new "
+                      "to the researcher in a few sentences, and offer to do the setup steps with them. "
+                      "Then run `mendel check-update --ack`.")
+            try:
+                from .datasets import summary
+                line = summary(root)
+            except Exception:
+                line = None
+            if line:
+                print(f"[mendel datasets] {line}. Mention it to the researcher when there's a natural moment.")
         return 0
     for m in msgs:
         print(f"mendel: {m}")
@@ -289,6 +318,7 @@ def cmd_add(a):
             "after": a.after, "before": a.before, "index": a.index, "run": a.run}
     res = call(url, "POST", f"/api/notebooks/{q(path)}/cells", body)
     print(f"added cell {res['cell']['id']} at index {res['index']}")
+    print_todos(res)
     if a.show:
         call(url, "POST", "/api/show", {"path": path, "cell": res["cell"]["id"]})
     if a.run:
@@ -309,6 +339,7 @@ def cmd_edit(a):
         body["cell_type"] = "code"
     res = call(url, "PATCH", f"/api/notebooks/{q(path)}/cells/{a.cell}", body)
     print(f"updated cell {res['cell']['id']}")
+    print_todos(res)
     if a.run:
         return print_run(res["run"])
 
@@ -336,10 +367,144 @@ def cmd_run(a):
     return rc
 
 
+def print_todos(res: dict) -> None:
+    for t in res.get("dataset_todos") or []:
+        print(f"mendel: warning: {t['file']} is not in a dataset; recorded a TODO card at {t['todo']}. "
+              "Tell the researcher, and fill in the card with them (see .mendel/DATASETS.md).", file=sys.stderr)
+
+
 def cmd_show(a):
     url = find_server(a.url)
-    call(url, "POST", "/api/show", {"path": nb_path(url, a.notebook), "cell": a.cell})
+    if a.dataset:
+        call(url, "POST", "/api/show", {"dataset": a.dataset})
+    elif not a.notebook:
+        sys.exit("mendel: give a notebook (and cell), or --dataset ID")
+    else:
+        call(url, "POST", "/api/show", {"path": nb_path(url, a.notebook), "cell": a.cell})
     print("shown")
+
+
+# ---------- datasets (no server needed) ----------
+def ds_root(a) -> Path:
+    if getattr(a, "root", None):
+        return Path(a.root).resolve()
+    here = Path.cwd().resolve()
+    for d in [here, *here.parents]:
+        if (d / ".mendel").is_dir() or (d / "datasets").is_dir():
+            return d
+    return here
+
+
+def cmd_datasets(a):
+    from . import datasets as ds
+
+    root = ds_root(a)
+    try:
+        return DS_CMDS[a.ds_cmd](a, root, ds)
+    except ds.DatasetError as e:
+        sys.exit(f"mendel: {e}")
+
+
+def ds_ls(a, root, ds):
+    s = ds.scan(root)
+    if a.json:
+        print(json.dumps({k: v for k, v in s.items() if k != "covered"}, indent=1, default=str))
+        return
+    if not s["cards"]:
+        print("no datasets yet (cards go in datasets/; create one with `mendel datasets new`)")
+    for c in s["cards"]:
+        flag = f"  [{len(c['problems'])} problem{'s' if len(c['problems']) != 1 else ''}]" if c["problems"] else ""
+        print(f"{c['id']:<32} {c['status']:<10} {ds.human(c['bytes']):>9}  {c['title']}{flag}")
+    for u in s["unregistered"]:
+        print(f"unregistered: {u}")
+
+
+def ds_show(a, root, ds):
+    c = ds.detail(root, a.id)
+    print(f"# {c['path']}")
+    print((root / c["path"]).read_text(encoding="utf-8").rstrip())
+    print(f"\n# files ({len(c['files'])} local, {ds.human(c['bytes'])})")
+    for f in c["files"][:50]:
+        print(f"  {f['path']}  {ds.human(f['bytes'])}")
+    if len(c["files"]) > 50:
+        print(f"  … and {len(c['files']) - 50} more")
+    for r in c["remote"]:
+        print(f"  {r}  (remote)")
+    for p in c["problems"]:
+        print(f"problem: {p}")
+
+
+def ds_new(a, root, ds):
+    if a.todo:
+        if not a.path:
+            sys.exit("mendel: --todo needs --path FILE")
+        f = Path(a.path).resolve()
+        if not f.exists():
+            sys.exit(f"mendel: {a.path} does not exist")
+        card = ds.record_todo(root, f, a.notebook)
+    else:
+        if not a.id:
+            sys.exit("mendel: give an id, e.g. `mendel datasets new noaa-sst-goa --kind external ...`")
+        card = ds.new_card(root, a.id, title=a.title, kind=a.kind, storage=a.storage, status=a.status,
+                           source_type=a.source_type, source_url=a.source_url, added_by=a.added_by,
+                           files=a.files, at=a.at, folder=True if a.folder else None)
+    rel = card.relative_to(root).as_posix()
+    print(f"created {rel}")
+    meta, _ = ds.read_card(card)
+    if not meta.get("added_by") and not a.todo:
+        print("mendel: added_by is empty: ask the researcher who they are, then "
+              "`mendel datasets researcher NAME` to remember it", file=sys.stderr)
+    print("fill in the card, then run `mendel datasets check` (see .mendel/DATASETS.md)")
+
+
+def ds_check(a, root, ds):
+    if a.update:
+        for c in ([ds.find(root, a.id)] if a.id else ds.scan(root)["cards"]):
+            print("updated " + ds.update_card(root, c["id"]))
+    s = ds.scan(root, check_sums=True)
+    cards = [c for c in s["cards"] if not a.id or a.id in (c["id"], c["path"])]
+    if a.id and not cards:
+        sys.exit(f"mendel: no dataset {a.id!r}")
+    bad = 0
+    for c in cards:
+        for p in c["problems"]:
+            print(f"{c['id']}: {p}")
+            bad += 1
+    if not a.id:
+        for u in s["unregistered"]:
+            print(f"unregistered file (no card describes it): {u}")
+            bad += 1
+        for r in ds.check_notebooks(root):
+            print(f"{r['notebook']} cell {r['cell']} reads {r['file']}, which has no card "
+                  f"(`mendel datasets new --todo --path {r['file']}`)")
+            bad += 1
+    print(f"{len(cards)} dataset{'s' if len(cards) != 1 else ''} checked, "
+          f"{bad or 'no'} problem{'s' if bad != 1 else ''}")
+    return 1 if bad else 0
+
+
+def ds_adopt(a, root, ds):
+    made = ds.adopt(root, a.paths or None)
+    for p in made:
+        print(f"drafted {p.relative_to(root).as_posix()}")
+    if not made:
+        print("no data files without a card found" + ("" if a.paths else f" in {', '.join(ds.ADOPT_DIRS)}/"))
+    else:
+        print("these are TODO cards: fill them in with the researcher (where the data came from, "
+              "who added it, when), then `mendel datasets check`")
+
+
+def ds_researcher(a, root, ds):
+    if a.name:
+        ds.set_researcher(root, a.name)
+        print(f"researcher set to {a.name!r} (.mendel/config.toml)")
+    else:
+        who = ds.researcher(root)
+        print(who or "unknown: ask the researcher, then `mendel datasets researcher NAME`")
+
+
+DS_CMDS = {"ls": ds_ls, "show": ds_show, "new": ds_new, "check": ds_check, "adopt": ds_adopt,
+           "researcher": ds_researcher}
 
 
 def cmd_kernel(a):
@@ -365,6 +530,7 @@ def main(argv=None):
 
     s = sub.add_parser("check-update", help="check for a newer mendel and stale agent files in this project")
     s.add_argument("--hook", action="store_true", help="output for a Claude Code SessionStart hook (silent when current)")
+    s.add_argument("--ack", action="store_true", help="mark this project's upgrade notes as read")
     s.set_defaults(fn=cmd_check_update)
 
     s = sub.add_parser("serve", help="start the workbench for a project directory")
@@ -430,10 +596,44 @@ def main(argv=None):
     s.add_argument("--timeout", type=float, default=600)
     s.set_defaults(fn=cmd_run)
 
-    s = sub.add_parser("show", help="jump the researcher's view to a notebook/cell")
-    s.add_argument("notebook")
+    s = sub.add_parser("show", help="jump the researcher's view to a notebook/cell (or --dataset ID)")
+    s.add_argument("notebook", nargs="?")
     s.add_argument("cell", nargs="?")
+    s.add_argument("--dataset", metavar="ID", help="open a dataset card instead")
     s.set_defaults(fn=cmd_show)
+
+    d = sub.add_parser("datasets", help="dataset cards in datasets/ (works without the server)")
+    d.add_argument("--root", help="project directory (default: found from the current directory)")
+    dsub = d.add_subparsers(dest="ds_cmd", required=True)
+    s = dsub.add_parser("ls", help="list datasets: id, status, size, title, problems")
+    s.add_argument("--json", action="store_true")
+    s = dsub.add_parser("show", help="print a card, its files and problems")
+    s.add_argument("id")
+    s = dsub.add_parser("new", help="create a card (status: requested) with every field stubbed")
+    s.add_argument("id", nargs="?")
+    s.add_argument("--title")
+    s.add_argument("--kind", choices=["provided", "external", "derived"], default="external")
+    s.add_argument("--status", choices=["requested", "fetching", "available", "failed", "withdrawn", "todo"],
+                   default="requested")
+    s.add_argument("--storage", choices=["repo", "local", "linked", "on-demand"],
+                   help="where the data lives (ask the researcher at 15 MB or more)")
+    s.add_argument("--source-type", help="url | api | database | instrument | researcher | publication")
+    s.add_argument("--source-url")
+    s.add_argument("--added-by", help="default: the researcher from .mendel/config.toml or git")
+    s.add_argument("--files", nargs="+", metavar="PATH", help="paths/globs (relative to the card), absolute paths or URLs")
+    s.add_argument("--at", metavar="PATH", help="where to write the card (under datasets/)")
+    s.add_argument("--folder", action="store_true", help="make datasets/ID/dataset.md even for linked/on-demand data")
+    s.add_argument("--todo", action="store_true", help="a TODO card for a file used without a card (with --path)")
+    s.add_argument("--path", help="with --todo: the data file")
+    s.add_argument("--notebook", help="with --todo: the notebook that used it")
+    s = dsub.add_parser("check", help="validate cards; find unregistered files and notebook reads without a card")
+    s.add_argument("id", nargs="?")
+    s.add_argument("--update", action="store_true", help="record file counts, sizes and checksums in each card's inventory")
+    s = dsub.add_parser("adopt", help="draft TODO cards for data already in the project (data/, raw/, input/, datasets/)")
+    s.add_argument("paths", nargs="*")
+    s = dsub.add_parser("researcher", help="show or set who the researcher is (used for added_by)")
+    s.add_argument("name", nargs="?")
+    d.set_defaults(fn=cmd_datasets)
 
     for action in ("interrupt", "restart"):
         s = sub.add_parser(action, help=f"{action} the notebook's kernel")

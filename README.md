@@ -17,14 +17,16 @@ needs GitHub access (`gh auth login` then `gh auth setup-git` is easiest).
 ```bash
 uv tool install git+https://github.com/LenzLab/mendel-agent   # puts `mendel` on your PATH
 cd your-project
-mendel init        # adds .mendel/AGENTS.md, links it from CLAUDE.md, pre-approves `mendel` for Claude Code
+mendel init        # adds the .mendel/ agent files, links them from CLAUDE.md, pre-approves `mendel` for Claude Code
 mendel serve .     # opens http://127.0.0.1:8765
 ```
 
 Upgrade: `uv tool upgrade mendel-agent`, then **run `mendel init` again in every
 project that uses mendel**, so each project's agent instructions match the new
 version (it only rewrites files in `.mendel/`; your CLAUDE.md and settings are
-only appended to).
+only appended to). After an upgrade, the agent explains what's new from
+[`mendel/agent/UPGRADING.md`](mendel/agent/UPGRADING.md) at the start of your
+next session and offers to do any setup steps with you.
 
 Update notices: while `mendel serve` is running it checks for new releases in
 the background (about once a day). Other `mendel` commands only read that result,
@@ -41,6 +43,22 @@ looks for `vX.Y.Z` tags on the repo.
 Every `.ipynb` under the folder you serve appears in the sidebar (hidden
 folders and `.ipynb_checkpoints` are skipped). Kernels run in Mendel's own
 Python environment, which includes pandas and matplotlib.
+
+## Datasets
+
+Every dataset in a project gets a **card** in `datasets/`: a Markdown file with
+YAML front matter recording where the data came from, when it was accessed, who
+added it, its license, and where it's stored. Cards appear in the sidebar under
+**Datasets**, with a preview of the data and warnings for anything incomplete.
+The agent makes the cards (rules in [`mendel/agent/DATASETS.md`](mendel/agent/DATASETS.md));
+data over 15 MB isn't stored without asking the researcher where it should go.
+If a notebook reads a file with no card, mendel warns and records a TODO card.
+
+```
+mendel datasets ls | show ID | new ID ... | check [--update] | adopt [PATHS] | researcher [NAME]
+```
+
+Spec: [`docs/datasets-spec.md`](docs/datasets-spec.md).
 
 ## For agents
 
@@ -72,6 +90,8 @@ agent edits file ────┘   (watcher merges per cell)   │
 | `mendel/kernels.py` | Kernel per notebook, run queue, streaming outputs, interrupt/restart |
 | `mendel/server.py` | FastAPI: REST routes, websocket, file watcher |
 | `mendel/cli.py` | `mendel` command |
+| `mendel/datasets.py` | Dataset cards: scan, validate, previews, TODOs, adopt |
+| `mendel/agent/` | Files `mendel init` installs into `.mendel/`: AGENTS.md, DATASETS.md, UPGRADING.md |
 | `mendel/static/` | Plain JS/CSS UI, no build step; libraries in `vendor/` |
 
 ## Tests
