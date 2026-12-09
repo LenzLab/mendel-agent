@@ -92,7 +92,7 @@ def test_uncarded_read_and_todo(proj):
     write(proj / "data/s1.csv")
     write(proj / "datasets/ok/a.csv")
     ds.new_card(proj, "ok", kind="provided", storage="repo")
-    src = "import pandas as pd\na = pd.read_csv('../datasets/ok/a.csv')\nb = pd.read_csv(\"../data/s1.csv\")\nc = f'{x}.csv'"
+    src = "import pandas as pd\na = pd.read_csv('datasets/ok/a.csv')\nb = pd.read_csv(\"data/s1.csv\")\nc = f'{x}.csv'"
     found = ds.uncarded(proj, src, "work/nb.ipynb")
     assert found == [(proj / "data/s1.csv").resolve()]
     card = ds.record_todo(proj, found[0], "work/nb.ipynb", "abc")

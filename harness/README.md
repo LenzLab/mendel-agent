@@ -18,6 +18,15 @@ older runs; pass `--keep-old` to keep them. All attempts from one `--repeat N` b
 the test's row shows how many passed. The command exits non-zero if any check fails, so it can
 gate CI.
 
+## Tool environments
+
+Scenarios that need command-line tools get them from a conda env defined in `harness/envs/`
+(e.g. `qc.yml` for `multiqc_sra`). The first run builds it with mamba/micromamba/conda into
+`~/.cache/mendel-harness/envs/<name>-<hash>/` (set `MENDEL_HARNESS_CACHE` to move it), and
+later runs reuse it. Editing the yml builds a new one. On Apple Silicon, if a package has no arm64
+build, it falls back to Intel packages under Rosetta. If no conda is installed, the scenario is
+skipped with the reason.
+
 ## Sharing runs
 
 ```bash

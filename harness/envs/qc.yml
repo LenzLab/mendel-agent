@@ -1,0 +1,12 @@
+# Read-QC tools for the multiqc_sra scenario. Versions match the Lenz lab's workflow
+# (CopepodAI envs/qc.yml, minus Trimmomatic, which the scenario doesn't use).
+# The harness builds this into a cached env on first use (harness/envs.py).
+name: mendel-harness-qc
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - sra-tools=3.4.1
+  - fastqc=0.12.1
+  - multiqc=1.35

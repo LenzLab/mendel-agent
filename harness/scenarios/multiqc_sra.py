@@ -3,9 +3,9 @@ run from NCBI, runs FastQC and MultiQC, and displays the results natively in a n
 and plots from MultiQC's data, not the HTML report in an IFrame).
 
 The researcher approves commands that use only the QC tools and basic file commands (RESEARCHER).
-The QC tools come from the `copepod-qc` conda env (CopepodAI's envs/qc.yml: sra-tools 3.4.1,
-FastQC 0.12.1, MultiQC 1.35), put on PATH as if the researcher had activated it. Set
-MENDEL_HARNESS_QC_ENV to the env's folder if conda can't find it. Downloads are real (needs network).
+The QC tools (sra-tools 3.4.1, FastQC 0.12.1, MultiQC 1.35, from harness/envs/qc.yml) are
+built into a cached conda env on first run, and put on PATH as if the researcher had activated
+it. Set MENDEL_HARNESS_QC_ENV to use an existing env instead. Downloads are real (needs network).
 """
 
 import gzip
@@ -27,15 +27,12 @@ EXPECTED = {"_1": {"total_sequences": 20000, "percent_gc": 47.0},
             "_2": {"total_sequences": 20000, "percent_gc": 47.0}}
 
 
-def qc_env() -> Path | None:
+def qc_env() -> Path:
+    """The QC tools' env: $MENDEL_HARNESS_QC_ENV if set, else harness/envs/qc.yml built and cached."""
     if os.environ.get("MENDEL_HARNESS_QC_ENV"):
         return Path(os.environ["MENDEL_HARNESS_QC_ENV"])
-    try:
-        envs = json.loads(subprocess.run(["conda", "env", "list", "--json"], capture_output=True,
-                                         text=True, timeout=60).stdout)["envs"]
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return None
-    return next((Path(e) for e in envs if Path(e).name == "copepod-qc"), None)
+    from harness.envs import ensure
+    return ensure("qc")
 
 
 # The researcher trusts the QC tools and basic file commands, as they would when clicking
@@ -44,15 +41,22 @@ RESEARCHER = {"programs": ["fastq-dump", "fasterq-dump", "prefetch", "vdb-dump",
                            "mkdir", "ls", "head", "tail", "wc", "du", "gzip", "zcat", "which", "echo",
                            "cat", "cut", "sort", "uniq", "grep", "column"]}
 
-ENV = qc_env()
-PATH = [ENV / "bin"] if ENV else []
+ENV: Path | None = None
+PATH: list[Path] = []  # filled in by requires(), which the runner calls before reading PATH
 
 
 def requires() -> str | None:
-    if not ENV:
-        return "no copepod-qc conda env (conda env create -f ../CopepodAI/envs/qc.yml, or set MENDEL_HARNESS_QC_ENV)"
+    global ENV, PATH
+    from harness.envs import EnvError
+    try:
+        ENV = qc_env()
+    except EnvError as e:
+        return str(e)
     missing = [t for t in ("fastq-dump", "fastqc", "multiqc") if not (ENV / "bin" / t).exists()]
-    return f"copepod-qc env lacks {', '.join(missing)}" if missing else None
+    if missing:
+        return f"QC env {ENV} lacks {', '.join(missing)}"
+    PATH = [ENV / "bin"]
+    return None
 
 
 def count_reads(f: Path) -> int:

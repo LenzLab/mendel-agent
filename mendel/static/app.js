@@ -328,8 +328,7 @@
   }
 
   function loadSnippet(file, nbPath) {
-    const up = nbPath.split("/").length - 1;
-    const rel = "../".repeat(up) + file;
+    const rel = file;  // kernels run in the project root, so project-relative paths work from any notebook
     const ext = (file.match(/\.[^.\/]+$/) || [""])[0].toLowerCase();
     const q = JSON.stringify(rel);
     if ([".csv", ".txt"].includes(ext)) return `import pandas as pd\ndf = pd.read_csv(${q})\ndf.head()`;

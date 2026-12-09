@@ -524,8 +524,9 @@ def sync_gitignore(root: Path) -> None:
 def referenced_files(root: Path, source: str, notebook: str | None = None) -> list[Path]:
     """Existing data files whose paths appear as string literals in code (a heuristic)."""
     root = root.resolve()
-    bases = [(root / notebook).parent] if notebook else []
-    bases.append(root)
+    bases = [root]  # kernels run in the project root; the notebook's folder is a fallback
+    if notebook:
+        bases.append((root / notebook).parent)
     out = []
     for m in LITERAL.finditer(source):
         s = m.group(2).strip()

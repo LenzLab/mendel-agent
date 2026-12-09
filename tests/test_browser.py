@@ -203,4 +203,4 @@ def test_datasets_sidebar_view_and_load(server, page):
     page.click("#ds-load")
     page.wait_for_function("location.hash === '#/t9.ipynb'")
     page.wait_for_function("document.querySelectorAll('.cell').length === 2")
-    assert "datasets/ctd-2024/station_A1.csv" in cell_sources(page)[1]
+    assert "pd.read_csv(\"datasets/ctd-2024/station_A1.csv\")" in cell_sources(page)[1]
