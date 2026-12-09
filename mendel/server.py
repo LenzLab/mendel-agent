@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from watchfiles import Change, awatch
 
 from . import __version__
+from . import datasets as ds
 from .kernels import KernelPool
 from .model import NotebookError, NotebookStore, SKIP_DIRS
 
@@ -56,8 +57,9 @@ class RunBody(BaseModel):
 
 
 class ShowBody(BaseModel):
-    path: str
+    path: str | None = None
     cell: str | None = None
+    dataset: str | None = None  # a dataset id or card path, instead of a notebook
 
 
 class ResolveBody(BaseModel):
@@ -98,10 +100,14 @@ def create_app(root: str | Path) -> FastAPI:
             rel = Path(p).relative_to(store.root).parts if p.startswith(str(store.root)) else ()
             if any(part in SKIP_DIRS or part.startswith(".") for part in rel):
                 return False
-            return p.endswith(".ipynb")
+            return p.endswith(".ipynb") or (bool(rel) and rel[0] == ds.DATASETS_DIR)
 
         async for changes in awatch(store.root, watch_filter=wanted, debounce=150, step=50):
+            if any(not p.endswith(".ipynb") for _c, p in changes):
+                await hub.send_all({"type": "datasets"})
             for _change, p in changes:
+                if not p.endswith(".ipynb"):
+                    continue
                 try:
                     await store.external_change(Path(p))
                 except Exception as e:  # keep watching no matter what
@@ -141,6 +147,10 @@ def create_app(root: str | Path) -> FastAPI:
     app.state.url = None
     app.state.store, app.state.kernels = store, kernels
 
+    @app.exception_handler(ds.DatasetError)
+    async def ds_error(_req: Request, exc: ds.DatasetError):
+        return JSONResponse({"error": str(exc)}, status_code=404 if str(exc).startswith("no dataset") else 400)
+
     @app.exception_handler(NotebookError)
     async def nb_error(_req: Request, exc: NotebookError):
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
@@ -168,6 +178,47 @@ def create_app(root: str | Path) -> FastAPI:
                                                          "note": "still running; GET the notebook later"})
         return results
 
+    async def dataset_todos(path: str, cell: dict) -> list[dict]:
+        """Data a code cell reads that has no dataset card: record a TODO card for each (warn, never refuse)."""
+        if cell.get("cell_type") != "code":
+            return []
+
+        def work():
+            out = []
+            src = cell.get("source", "")
+            for f in ds.uncarded(store.root, "".join(src) if isinstance(src, list) else src, path):
+                card = ds.record_todo(store.root, f, path, cell.get("id"))
+                out.append({"file": ds._rel(store.root, f), "todo": ds._rel(store.root, card)})
+            return out
+        try:
+            todos = await asyncio.to_thread(work)
+        except Exception as e:  # a heuristic: never break the cell edit over it
+            print(f"mendel: dataset check failed: {e}")
+            return []
+        if todos:
+            await hub.send_all({"type": "datasets"})
+        return todos
+
+    # ---------- REST: datasets ----------
+    @app.get("/api/datasets", summary="List dataset cards, their problems, and unregistered files")
+    async def list_datasets():
+        s = await asyncio.to_thread(ds.scan, store.root)
+        return {"root": str(store.root), "cards": s["cards"], "unregistered": s["unregistered"]}
+
+    @app.get("/api/datasets/{key:path}/preview", summary="Preview a file of a dataset (first rows / text)")
+    async def preview_dataset(key: str, file: str | None = None):
+        c = await asyncio.to_thread(ds.find, store.root, key)
+        names = [f["path"] for f in c["files"]]
+        if file is None:
+            file = names[0] if names else None
+        if file is None or file not in names:
+            return {"kind": "none", "note": "no local file to preview"}
+        return {"file": file, **(await asyncio.to_thread(ds.preview, store.root, file))}
+
+    @app.get("/api/datasets/{key:path}", summary="One dataset card: front matter, Markdown body, files, problems")
+    async def get_dataset(key: str):
+        return await asyncio.to_thread(ds.detail, store.root, key)
+
     # ---------- REST: notebooks ----------
     @app.get("/api/notebooks", summary="List notebooks in the project")
     async def list_notebooks():
@@ -180,6 +231,12 @@ def create_app(root: str | Path) -> FastAPI:
 
     @app.post("/api/show", summary="Jump the researcher's view to a notebook (and cell)")
     async def show(body: ShowBody):
+        if body.dataset:
+            c = await asyncio.to_thread(ds.find, store.root, body.dataset)
+            await hub.send_all({"type": "show_dataset", "path": c["path"]})
+            return {"ok": True}
+        if not body.path:
+            raise NotebookError("give a notebook path or a dataset")
         note = store.get(body.path)
         if body.cell:
             note.find(body.cell)
@@ -208,7 +265,7 @@ def create_app(root: str | Path) -> FastAPI:
             op["index"] = 0
         note = store.get(path)
         await store.flush(note)
-        out = {"cell": op["cell"], "index": op["index"]}
+        out = {"cell": op["cell"], "index": op["index"], "dataset_todos": await dataset_todos(note.path, op["cell"])}
         if body.run:
             out["run"] = (await run_and_wait(path, [op["cell"]["id"]], True, body.timeout))[0]
         return out
@@ -230,6 +287,8 @@ def create_app(root: str | Path) -> FastAPI:
                                       "cell_type": body.cell_type})
         await store.flush(store.get(path))
         out = {"cell": op["cell"]}
+        if body.source is not None:
+            out["dataset_todos"] = await dataset_todos(store.get(path).path, op["cell"])
         if body.run:
             out["run"] = (await run_and_wait(path, [cell_id], True, body.timeout))[0]
         return out

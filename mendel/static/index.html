@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mendel workbench</title>
   <link rel="stylesheet" href="/static/vendor/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=2">
+  <link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +21,11 @@
         <button id="new-nb" class="btn small" title="New notebook">+ New</button>
       </div>
       <nav id="nblist" class="nblist"></nav>
+      <div class="side-head ds-head">
+        <span>Datasets</span>
+        <span id="ds-count" class="count"></span>
+      </div>
+      <nav id="dslist" class="nblist dslist"></nav>
     </aside>
     <main class="main">
       <div class="toolbar" id="toolbar" hidden>
@@ -35,6 +40,7 @@
         <span class="grow"></span>
         <span class="kernel" id="kernel"><span class="dot"></span><span class="label">no kernel</span></span>
       </div>
+      <div id="dsview" class="dsview" hidden></div>
       <div id="notebook" class="notebook">
         <div class="empty">
           <h2>No notebook open</h2>
@@ -53,6 +59,6 @@
   <script src="/static/vendor/marked.js"></script>
   <script src="/static/vendor/purify.js"></script>
   <script src="/static/vendor/ansi_up.js"></script>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

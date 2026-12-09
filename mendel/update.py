@@ -143,6 +143,50 @@ def messages(force: bool = False, release_only: bool = False) -> list[str]:
     return out
 
 
+UPGRADE_HEADING = re.compile(r"^## v(\d+\.\d+\.\d+)\b.*$", re.M)
+
+
+def upgrade_sections(text: str, after: str, upto: str) -> list[tuple[str, str]]:
+    """(version, section text) from UPGRADING.md for versions in (after, upto], newest first."""
+    heads = list(UPGRADE_HEADING.finditer(text))
+    out = []
+    for i, m in enumerate(heads):
+        v = m.group(1)
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        if newer(v, after) and not newer(v, upto):
+            out.append((v, text[m.start():end].strip()))
+    return out
+
+
+def record_upgrade(root: Path, previous: str, current: str) -> list[tuple[str, str]]:
+    """After `mendel init` upgrades a project: remember there are notes for the agent to go through."""
+    from importlib.resources import files
+
+    text = files("mendel").joinpath("agent/UPGRADING.md").read_text(encoding="utf-8")
+    notes = upgrade_sections(text, previous, current)
+    if notes:
+        f = root / ".mendel" / "upgrade-notes.json"
+        old = pending_upgrade(root)
+        start = old["from"] if old and newer(previous, old["from"]) else previous
+        f.write_text(json.dumps({"from": start, "to": current, "versions": [v for v, _ in notes]}))
+    return notes
+
+
+def pending_upgrade(root: Path) -> dict | None:
+    try:
+        return json.loads((root / ".mendel" / "upgrade-notes.json").read_text())
+    except Exception:
+        return None
+
+
+def ack_upgrade(root: Path) -> bool:
+    f = root / ".mendel" / "upgrade-notes.json"
+    if f.exists():
+        f.unlink()
+        return True
+    return False
+
+
 def notify_on_command() -> None:
     """Called before ordinary CLI commands: reads the cache only (no network), prints
     the release notice to stderr at most once a day, never raises."""

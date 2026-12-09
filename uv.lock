@@ -1100,7 +1100,7 @@ wheels = [
 
 [[package]]
 name = "mendel-agent"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
@@ -1109,6 +1109,7 @@ dependencies = [
     { name = "matplotlib" },
     { name = "nbformat" },
     { name = "pandas" },
+    { name = "pyyaml" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "watchfiles" },
 ]
@@ -1129,6 +1130,7 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "nbformat", specifier = ">=5.10" },
     { name = "pandas", specifier = ">=2.2" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
     { name = "watchfiles", specifier = ">=0.24" },
 ]
