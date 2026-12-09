@@ -1,6 +1,6 @@
 [project]
 name = "mendel-agent"
-version = "0.0.1"
+version = "0.1.0"
 description = "Mendel workbench: live Jupyter notebooks shared by a researcher and an agent"
 readme = "README.md"
 requires-python = ">=3.11"

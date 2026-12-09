@@ -162,18 +162,22 @@ def print_notebook(nb_json: dict, show_outputs: bool) -> None:
 
 IMPORT_LINE = "@.mendel/AGENTS.md"
 ALLOW_RULE = "Bash(mendel:*)"
-MANAGED_HEADER = "<!-- Managed by `mendel init`: edits here are overwritten on the next init/upgrade. Put project notes in CLAUDE.md. -->\n\n"
+MANAGED_HEADER = "<!-- Managed by `mendel init`: edits here are overwritten on the next init/upgrade. Put project notes in CLAUDE.md. -->\n"
+HOOK_CMD = "mendel check-update --hook"
 
 
 def init_project(root: Path) -> list[str]:
     """Install Mendel's agent files into a project. Safe to re-run (it is also the upgrade path)."""
     from importlib.resources import files
 
+    from .update import installed_version
+
     done = []
     mdir = root / ".mendel"
     mdir.mkdir(exist_ok=True)
     agents = files("mendel").joinpath("agent/AGENTS.md").read_text(encoding="utf-8")
-    (mdir / "AGENTS.md").write_text(MANAGED_HEADER + agents, encoding="utf-8")
+    (mdir / "AGENTS.md").write_text(
+        MANAGED_HEADER + f"<!-- mendel-agent v{installed_version()} -->\n\n" + agents, encoding="utf-8")
     done.append("wrote .mendel/AGENTS.md")
     (mdir / ".gitignore").write_text("server.json\n", encoding="utf-8")
 
@@ -191,11 +195,21 @@ def init_project(root: Path) -> list[str]:
     settings = root / ".claude" / "settings.json"
     data = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
     allow = data.setdefault("permissions", {}).setdefault("allow", [])
+    changed = False
     if ALLOW_RULE not in allow:
         allow.append(ALLOW_RULE)
+        changed = True
+        done.append(f"pre-approved `{ALLOW_RULE}` in .claude/settings.json")
+    # SessionStart hook: its output goes into Claude's context, so the agent tells the
+    # researcher about new releases and stale agent files at the start of each session.
+    start = data.setdefault("hooks", {}).setdefault("SessionStart", [])
+    if not any("mendel check-update" in h.get("command", "") for g in start for h in g.get("hooks", [])):
+        start.append({"hooks": [{"type": "command", "command": HOOK_CMD, "timeout": 15}]})
+        changed = True
+        done.append("added a SessionStart hook that checks for mendel updates (.claude/settings.json)")
+    if changed:
         settings.parent.mkdir(exist_ok=True)
         settings.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        done.append(f"pre-approved `{ALLOW_RULE}` in .claude/settings.json")
     return done
 
 
@@ -206,6 +220,24 @@ def cmd_init(a):
     for line in init_project(root):
         print(f"mendel: {line}")
     print("mendel: done. Start the workbench with `mendel serve .`")
+
+
+def cmd_check_update(a):
+    from .update import installed_version, messages
+
+    msgs = messages(force=not a.hook)
+    if a.hook:
+        # Claude Code adds SessionStart stdout to the agent's context: address the agent.
+        if msgs:
+            print("[mendel update check] Tell the researcher, and offer to run the commands for them:")
+            for m in msgs:
+                print(f"- {m}")
+        return 0
+    for m in msgs:
+        print(f"mendel: {m}")
+    if not msgs:
+        print(f"mendel: {installed_version()} is up to date")
+    return 0
 
 def cmd_serve(a):
     import uvicorn
@@ -331,6 +363,10 @@ def main(argv=None):
     s.add_argument("dir", nargs="?", default=".")
     s.set_defaults(fn=cmd_init)
 
+    s = sub.add_parser("check-update", help="check for a newer mendel and stale agent files in this project")
+    s.add_argument("--hook", action="store_true", help="output for a Claude Code SessionStart hook (silent when current)")
+    s.set_defaults(fn=cmd_check_update)
+
     s = sub.add_parser("serve", help="start the workbench for a project directory")
     s.add_argument("dir", nargs="?", default=".")
     s.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -405,6 +441,9 @@ def main(argv=None):
         s.set_defaults(fn=cmd_kernel, action=action)
 
     a = p.parse_args(argv)
+    if a.cmd != "check-update":
+        from .update import notify_on_command
+        notify_on_command()
     rc = a.fn(a)
     sys.exit(rc or 0)
 
