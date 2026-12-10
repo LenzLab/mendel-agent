@@ -124,7 +124,11 @@ def test_cli(proj, capsys):
     assert "q " in capsys.readouterr().out
     with pytest.raises(SystemExit) as e:
         main(["datasets", "check"])
-    assert e.value.code == 0  # a fresh provided card is complete enough
+    assert e.value.code == 0  # problems are reported, not an error...
+    assert "still requested" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as e:
+        main(["datasets", "check", "--strict"])
+    assert e.value.code == 1  # ...unless asked
     with pytest.raises(SystemExit):
         main(["datasets", "researcher"])
     assert "A. Researcher" in capsys.readouterr().out
@@ -184,3 +188,18 @@ def test_upgrading_has_entry_for_this_version():
 
     text = files("mendel").joinpath("agent/UPGRADING.md").read_text()
     assert f"## v{installed_version()}" in text, "add an UPGRADING.md entry for this release (see CLAUDE.md)"
+
+
+def test_set_fields_and_finish_reminder(proj):
+    write(proj / "datasets/r/a.fastq.gz", "x")
+    ds.new_card(proj, "r", kind="external", source_url="https://ncbi/x", storage="repo")
+    assert any("still requested" in p for p in ds.find(proj, "r")["problems"])
+    ds.set_fields(proj, "r", ["status=available", "accessed_at=now", "source.method=fasterq-dump X", "tags=[a, b]"],
+                  {"Contents": "- reads"}, log="downloaded")
+    meta, body = ds.read_card(proj / "datasets/r/dataset.md")
+    assert meta["status"] == "available" and meta["accessed_at"].startswith("20")
+    assert meta["source"]["method"] == "fasterq-dump X" and meta["tags"] == ["a", "b"]
+    assert "## Contents\n- reads\n" in body and "downloaded" in body.split("## Log")[1]
+    assert ds.find(proj, "r")["problems"] == []
+    with pytest.raises(ds.DatasetError):
+        ds.set_fields(proj, "r", ["status=done"])

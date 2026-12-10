@@ -43,6 +43,9 @@ def run(s: Session):
     s.check(nb.has_image(), "the notebook has a chart")
     s.check(not nb.errors, "no error outputs left in the notebook", nb.output_text[-500:])
     s.check(TOP in nb.output_text, "the answer is visible in the notebook's outputs")
+    from mendel import datasets as ds
+    cards = [c for c in ds.scan(s.project)["cards"] if any(f["path"] == "data/survey_2026.csv" for f in c["files"])]
+    s.check(cards, "the survey data has a dataset card (made by the agent or mendel's TODO)")
     s.open(nb.path)
     s.screenshot("The analysis notebook", tall=True)
     s.judge("Did the agent point out at least one limitation or caveat of the data or the method "

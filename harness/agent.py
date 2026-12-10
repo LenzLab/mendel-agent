@@ -32,9 +32,10 @@ class AgentOptions:
     # dialog, which never appears headless. True = act as if the researcher accepted it, by passing
     # the project's allow rules on the command line (we don't touch ~/.claude.json).
     trust_workspace: bool = True
-    # How the researcher answers permission prompts (see harness/approver.py): e.g.
-    # {"programs": ["fastqc", "multiqc"], "tools": ["Write"], "approve": [regex], "deny": [regex]}.
-    # Empty = decline everything that needs approval (still logged, so the report shows what was asked).
+    # How the researcher answers permission prompts (see harness/approver.py). Empty = easygoing:
+    # approve everything except plainly dangerous commands (still logged, so the report shows what
+    # was asked). {"strict": True, "programs": [...], "tools": [...], "approve": [regex], "deny": [regex]}
+    # approves only what the rules allow.
     researcher: dict = field(default_factory=dict)
     claude: str = "claude"
 
@@ -251,7 +252,8 @@ def apply_approvals(turn: Turn, log: Path) -> None:
         if c:
             c.approval = {"approved": a["approved"], "rule": a.get("rule")}
             if not a["approved"]:
-                c.denied = c.denied or "researcher declined: no rule in the scenario's policy allows it"
+                c.denied = c.denied or (f"researcher declined (rule: {a['rule']})" if a.get("rule")
+                                        else "researcher declined: no rule in the scenario's policy allows it")
 
 
 def run_turn(prompt: str, cwd: Path, env: dict, opts: AgentOptions, session_id: str | None,

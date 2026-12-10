@@ -75,11 +75,14 @@ mendel interrupt NB / restart NB       # stop a running cell / fresh kernel
 **Whenever the researcher gives you data, points you at data, or asks you to get
 data, register it as a dataset before (or while) you use it.** Read
 `.mendel/DATASETS.md` first: it has the rules (what to record, and when to ask
-the researcher where large data should be stored). In short:
+the researcher where large data should be stored). **The card never blocks the
+task:** fill it from what you already know, don't run extra lookups for it, and
+list anything missing in your reply. In short:
 
 ```
 mendel datasets ls                      # what's registered (and what has problems)
 mendel datasets new ID --kind external --source-url URL   # card for a request, before fetching
+mendel datasets set ID status=available accessed_at=now --log 'downloaded'  # update a card (don't hand-edit)
 mendel datasets check [--update]        # validate; --update records sizes and checksums
 mendel show --dataset ID                # open a card on the researcher's screen
 ```

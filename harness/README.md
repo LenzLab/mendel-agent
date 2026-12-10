@@ -54,7 +54,9 @@ with `~`. Each build replaces the folder's previous contents.
    pre-approved, a file write), Claude Code asks `harness/approver.py`, a tiny MCP server that
    answers for the researcher from the scenario's `RESEARCHER` policy. Each request appears on
    its tool call in the report as *researcher approved* or *researcher declined*, and the full
-   list is in `approvals.jsonl`. With no policy, everything that needs approval is declined.
+   list is in `approvals.jsonl`. By default the researcher is easygoing: everything is approved
+   except plainly dangerous commands (sudo, `rm -rf /` or `~`, `git push`, disk tools). Real
+   researchers set their own policy; the harness tests the agent, not its patience with refusals.
 5. **Report.** Written even when setup or the scenario crashes. The run folder also has the raw
    `transcript.jsonl`, the `project/` as the agent left it, and `serve.log`.
 
@@ -79,7 +81,7 @@ from harness import Session
 TITLE = "First plot"                              # optional
 FILES = {"data/x.csv": "a,b\n1,2\n"}              # optional seed files (text, bytes, or Path to copy)
 AGENT = {"model": "sonnet", "allowed_tools": []}  # optional AgentOptions (see harness/agent.py)
-RESEARCHER = {"programs": ["fastqc", "multiqc"]}   # optional: what the researcher approves when asked
+RESEARCHER = {"deny": [r"curl"]}                 # optional: default approves all but dangerous commands
 TAGS = {"network", "slow"}                         # optional: tagged network/slow only run when named or --all
 PATH = ["/opt/tools/bin"]                          # optional: on PATH for the agent and kernels (an activated env)
 
@@ -103,7 +105,9 @@ def run(s: Session):
   `output_text`, `has_image()`, `errors`, `all_ran`.
 - **Researcher actions:** `s.open(nb)`, `s.click(sel)`, `s.type(text)`, `s.press(key)`,
   `s.wait_for(sel)`, `s.wait_idle()`, `s.api(method, route, body)`, and `s.page` (raw Playwright).
-- **`RESEARCHER` policy** (see `harness/approver.py`):
+- **`RESEARCHER` policy** (see `harness/approver.py`). Default (no policy): approve everything
+  except the built-in `DEFAULT_DENY` list. `deny` adds regexes to decline. For a careful
+  researcher, set `"strict": True`; then only these approve:
   - `programs`: approve a shell command only when every program in it is on the list. `cd` and
     wrappers like `timeout` don't count; quoted text and heredoc bodies are literal; anything
     with `$(...)` or backticks is declined.

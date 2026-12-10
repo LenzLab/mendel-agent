@@ -205,7 +205,7 @@ mendel datasets show ID                         # print the card and its problem
 mendel datasets new ID --kind external --title "..." [--source-url URL] [--storage linked]
                                                 # writes a card (status: requested) with all fields stubbed
 mendel datasets new ID --todo --path FILE       # a TODO card for data used without a card
-mendel datasets check [ID] [--update]           # validate cards, find unregistered files and uncarded reads;
+mendel datasets check [ID] [--update] [--strict]  # validate cards (--strict: exit 1 on problems), find unregistered files and uncarded reads;
                                                 # --update records count, sizes, checksums (inventory)
 mendel datasets researcher [NAME]               # show / save who the researcher is (for added_by)
 mendel datasets adopt [PATH ...]                # draft TODO cards for data already in a project

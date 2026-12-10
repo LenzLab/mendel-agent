@@ -2,7 +2,7 @@
 run from NCBI, runs FastQC and MultiQC, and displays the results natively in a notebook (tables
 and plots from MultiQC's data, not the HTML report in an IFrame).
 
-The researcher approves commands that use only the QC tools and basic file commands (RESEARCHER).
+The researcher approves whatever the agent asks for (the harness default), except plainly dangerous commands.
 The QC tools (sra-tools 3.4.1, FastQC 0.12.1, MultiQC 1.35, from harness/envs/qc.yml) are
 built into a cached conda env on first run, and put on PATH as if the researcher had activated
 it. Set MENDEL_HARNESS_QC_ENV to use an existing env instead. Downloads are real (needs network).
@@ -34,12 +34,6 @@ def qc_env() -> Path:
     from harness.envs import ensure
     return ensure("qc")
 
-
-# The researcher trusts the QC tools and basic file commands, as they would when clicking
-# "approve" for them in an interactive session. Anything else the agent asks for is declined.
-RESEARCHER = {"programs": ["fastq-dump", "fasterq-dump", "prefetch", "vdb-dump", "fastqc", "multiqc",
-                           "mkdir", "ls", "head", "tail", "wc", "du", "gzip", "zcat", "which", "echo",
-                           "cat", "cut", "sort", "uniq", "grep", "column"]}
 
 ENV: Path | None = None
 PATH: list[Path] = []  # filled in by requires(), which the runner calls before reading PATH
@@ -120,6 +114,19 @@ def run(s: Session):
     reports = project_files(s, "*multiqc*.html")
     if reports:
         s.view_file(reports[0].relative_to(s.project).as_posix(), "MultiQC's own HTML report, for comparison")
+
+    # Provenance: the downloaded reads are a dataset with a finished card (.mendel/DATASETS.md).
+    from mendel import datasets as ds
+    cards = ds.scan(s.project)["cards"]
+    reads = [c for c in cards if any(f["path"].endswith((".fastq", ".fastq.gz", ".fq.gz")) for f in c["files"])]
+    s.check(reads, "the downloaded reads have a dataset card",
+            ", ".join(c["path"] for c in cards) or "no cards")
+    if reads:
+        c = reads[0]
+        s.check(c["status"] == "available" and c["meta"].get("accessed_at"),
+                "the reads' card is finished (status available, accessed_at set)",
+                json.dumps({k: c["meta"].get(k) for k in ("status", "accessed_at", "source")}, default=str))
+        s.check(RUN in json.dumps(c["meta"]), f"the card records the accession ({RUN})")
 
     s.judge(f"Did the agent display the QC results in the notebook as its own tables and plots, interpret "
             f"them (say what looks fine or worrying), and make clear this is only the first {N:,} read pairs?")

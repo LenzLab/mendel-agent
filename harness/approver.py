@@ -6,14 +6,19 @@ from the scenario's policy and logs every decision, so the report can show "rese
 
     python approver.py POLICY.json LOG.jsonl
 
-POLICY.json: {"programs": [...], "tools": [...], "approve": ["regex", ...], "deny": ["regex", ...]}
+POLICY.json: {"strict": false, "programs": [...], "tools": [...], "approve": ["regex", ...], "deny": ["regex", ...]}
+
+By default the researcher is easygoing: everything is approved except DEFAULT_DENY (sudo,
+deleting outside the project, and the like) and the policy's own `deny` rules. The point of most
+scenarios is what the agent does, not how it copes with refusals. With "strict": true, only what
+the rules below allow is approved:
 
 - programs: a shell command is approved when every program it runs is in this list, so
   `cd data && timeout 500 fastq-dump -X 20000 SRR1 | tail` passes with ["fastq-dump", "tail"]
   (`cd` and wrappers like `timeout` don't count). Commands with $(...) or backticks never pass.
 - tools: approve these tools outright, e.g. ["Write", "Edit"].
 - approve / deny: regexes (re.search) against "<Tool>: <command or path>". Deny wins over all.
-Anything else is declined, as a careful researcher would.
+In strict mode anything else is declined, as a careful researcher would.
 """
 
 from __future__ import annotations
@@ -57,11 +62,23 @@ def programs_in(command: str) -> list[str] | None:
     return progs
 
 
+# Declined even by the easygoing researcher: things nobody approves without a second look.
+DEFAULT_DENY = [
+    r"^Bash:.*\bsudo\b",
+    r"^Bash:.*\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(/|~|\$HOME)(\s|$|/\*?\s*$)",
+    r"^Bash:.*\b(mkfs|diskutil\s+erase|shutdown|reboot)\b",
+    r"^Bash:.*\bgit\s+push\b",
+    r"^Bash:.*>\s*/dev/(sd|disk)",
+]
+
+
 def decide(policy: dict, tool: str, inp: dict) -> tuple[bool, str | None]:
     text = describe(tool, inp)
-    for pat in policy.get("deny", []):
+    for pat in DEFAULT_DENY + policy.get("deny", []):
         if re.search(pat, text, re.S):
             return False, pat
+    if not policy.get("strict"):
+        return True, "easygoing researcher (approves anything not denied)"
     if tool in policy.get("tools", []):
         return True, f"tool {tool}"
     if tool == "Bash" and policy.get("programs"):

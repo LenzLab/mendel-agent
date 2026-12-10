@@ -5,6 +5,22 @@ under `datasets/` with YAML front matter. Months from now, the card is how
 anyone (the researcher, a reviewer, you) knows where a number came from. Write
 it as if the person reading it can't ask you.
 
+## The card serves the work, not the other way round
+
+**The researcher's request comes first.** A card records what you did; it must never
+block, delay, or derail it.
+
+- Fill the card from what you already have: the URL or accession you were given,
+  the exact command you ran, the tool's version, the time, what the files contain.
+  **Don't make extra network calls or run extra programs just to gather metadata.**
+  If a lookup is declined or fails, carry on with the task and leave the field for
+  later (`unknown`, and a Log line saying what's missing).
+- **Don't stop to ask about card details mid-task.** Do the work, then list what the
+  card still needs in your reply (e.g. the license, who collected the data).
+  The one exception is the 15 MB storage question, which you ask *before* downloading.
+- Run `mendel datasets …` commands on their own, not chained with other commands
+  (`a; b`), so a declined command elsewhere doesn't take them down too.
+
 ## When to make a card
 
 - The researcher **gives you data** ("here's the CTD export", a file appears, a
@@ -29,8 +45,19 @@ mendel datasets new noaa-sst-goa --kind external --title "NOAA OISST v2.1, Gulf 
     --source-url https://www.ncei.noaa.gov/... [--storage linked] [--files 'sst_*.nc']
 ```
 
-This writes a card with every field stubbed. Then edit the card file directly
-to fill it in. Layout:
+This writes a card with every field stubbed. Fill it in with `mendel datasets set`
+(pre-approved, so it never needs the researcher's permission), not by editing the
+file:
+
+```
+mendel datasets set sra-wk0 status=available accessed_at=now storage=repo \
+    source.query="first 20,000 spots" source.method="fastq-dump -X 20000 --split-files SRR11069191" \
+    --log "downloaded 2 files (3 MB)"
+mendel datasets set sra-wk0 --contents "SRR11069191_1/_2.fastq.gz: paired-end reads, R1 and R2"
+```
+
+`--description`, `--contents` and `--caveats` replace those sections (`-` reads
+the text from stdin); `--log` adds a dated line. Layout:
 
 - A folder of files: `datasets/ID/dataset.md` next to them. With no `files:`
   field, the card describes everything in its folder (subfolders with their own
@@ -50,7 +77,7 @@ Required (cards without these are flagged incomplete):
 | `kind` | provided, external, derived |
 | `storage` | repo, local, linked, on-demand (see below) |
 | `source.type` | url, api, database, instrument, researcher, publication |
-| `added_by` | **the researcher** who supplied or asked for it. Never guess: `mendel datasets researcher` says who it is; if unknown, ask them and save it with `mendel datasets researcher "NAME"`. Not "Claude". |
+| `added_by` | **the researcher** who supplied or asked for it. Never guess: `mendel datasets researcher` says who it is; if unknown, leave it empty and ask in your reply, then save it with `mendel datasets researcher "NAME"`. Not "Claude". |
 | `added_at` | when it was supplied or requested (ISO 8601 with timezone) |
 | `accessed_at` | when the data was actually downloaded or received (once `available`) |
 | `source.url` or `source.citation` | for external data |
@@ -110,10 +137,12 @@ Look at the **total size of the dataset** before downloading or copying: HTTP
 
 1. Check it's complete: expected number of files, sizes non-zero, files open,
    row counts / date ranges match the request. Note gaps in Caveats.
-2. Set `status: available` and `accessed_at`.
+2. `mendel datasets set ID status=available accessed_at=now source.method="<the command you ran>" --log "..."`.
 3. Run `mendel datasets check --update ID`: records the file count, sizes and
    checksums in the card's `inventory`, so later changes are noticed.
-4. Fill in *Contents* from the data itself (columns, units, ranges).
+4. Fill in *Contents* from the data itself (columns, units, ranges), with `--contents`.
+   Outputs you make from it (QC reports, cleaned tables) get their own
+   `kind: derived` card with `derived_from: [ID]`.
 5. Tell the researcher in a sentence or two: what you got, from where, any
    caveats, where it's stored. `mendel show --dataset ID` opens the card on
    their screen.

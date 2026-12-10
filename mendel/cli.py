@@ -557,7 +557,7 @@ def ds_check(a, root, ds):
             bad += 1
     print(f"{len(cards)} dataset{'s' if len(cards) != 1 else ''} checked, "
           f"{bad or 'no'} problem{'s' if bad != 1 else ''}")
-    return 1 if bad else 0
+    return 1 if bad and a.strict else 0
 
 
 def ds_adopt(a, root, ds):
@@ -580,7 +580,20 @@ def ds_researcher(a, root, ds):
         print(who or "unknown: ask the researcher, then `mendel datasets researcher NAME`")
 
 
-DS_CMDS = {"ls": ds_ls, "show": ds_show, "new": ds_new, "check": ds_check, "adopt": ds_adopt,
+def ds_set(a, root, ds):
+    sections = {}
+    for name, text in (("Description", a.description), ("Contents", a.contents), ("Caveats", a.caveats)):
+        if text is not None:
+            sections[name] = sys.stdin.read() if text == "-" else text
+    if not (a.fields or sections or a.log):
+        sys.exit("mendel: nothing to set (give FIELD=VALUE, --description/--contents/--caveats, or --log)")
+    for line in ds.set_fields(root, a.id, a.fields, sections, a.log):
+        print(line)
+    for p in ds.find(root, a.id)["problems"]:
+        print(f"still: {p}")
+
+
+DS_CMDS = {"set": ds_set, "ls": ds_ls, "show": ds_show, "new": ds_new, "check": ds_check, "adopt": ds_adopt,
            "researcher": ds_researcher}
 
 
@@ -706,9 +719,17 @@ def main(argv=None):
     s.add_argument("--todo", action="store_true", help="a TODO card for a file used without a card (with --path)")
     s.add_argument("--path", help="with --todo: the data file")
     s.add_argument("--notebook", help="with --todo: the notebook that used it")
+    s = dsub.add_parser("set", help="update a card: FIELD=VALUE (dotted, e.g. source.url=...; 'now' for times)")
+    s.add_argument("id")
+    s.add_argument("fields", nargs="*", metavar="FIELD=VALUE")
+    s.add_argument("--description", metavar="TEXT", help="replace the Description section ('-' reads stdin)")
+    s.add_argument("--contents", metavar="TEXT", help="replace the Contents section ('-' reads stdin)")
+    s.add_argument("--caveats", metavar="TEXT", help="replace the Caveats section ('-' reads stdin)")
+    s.add_argument("--log", metavar="TEXT", help="append a dated line to the Log")
     s = dsub.add_parser("check", help="validate cards; find unregistered files and notebook reads without a card")
     s.add_argument("id", nargs="?")
     s.add_argument("--update", action="store_true", help="record file counts, sizes and checksums in each card's inventory")
+    s.add_argument("--strict", action="store_true", help="exit 1 if there are problems (for CI)")
     s = dsub.add_parser("adopt", help="draft TODO cards for data already in the project (data/, raw/, input/, datasets/)")
     s.add_argument("paths", nargs="*")
     s = dsub.add_parser("researcher", help="show or set who the researcher is (used for added_by)")

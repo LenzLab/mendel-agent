@@ -92,7 +92,7 @@ def test_report_shows_warnings_judges_and_env(tmp_path):
 
 def test_researcher_policy():
     from harness.approver import decide, programs_in
-    pol = {"programs": ["fastq-dump", "tail", "mkdir"], "tools": ["Write"], "deny": [r"rm -rf"]}
+    pol = {"strict": True, "programs": ["fastq-dump", "tail", "mkdir"], "tools": ["Write"], "deny": [r"rm -rf"]}
     ok = "cd /p; mkdir -p data && cd data && timeout 500 fastq-dump -X 20000 --split-files SRR1 2>&1 | tail -5"
     assert decide(pol, "Bash", {"command": ok})[0]
     assert programs_in(ok) == ["cd", "mkdir", "cd", "fastq-dump", "tail"]
@@ -100,7 +100,14 @@ def test_researcher_policy():
     assert not decide(pol, "Bash", {"command": "fastq-dump $(cat ids)"})[0]           # substitutions never pass
     assert not decide(pol, "Bash", {"command": "mkdir x && rm -rf x"})[0]
     assert decide(pol, "Write", {"file_path": "/p/a.py"}) == (True, "tool Write")
-    assert decide({}, "Bash", {"command": "ls"}) == (False, None)                       # empty policy declines
+    assert decide({"strict": True}, "Bash", {"command": "ls"}) == (False, None)         # strict + no rules declines
+    # default (no policy): easygoing, except plainly dangerous commands
+    assert decide({}, "Bash", {"command": "curl -O https://x/y.csv && python3 a.py"})[0]
+    assert decide({}, "Write", {"file_path": "/tmp/cell.py"})[0]
+    for bad in ("sudo pip install x", "rm -rf ~", "rm -rf /", "git push origin main"):
+        assert not decide({}, "Bash", {"command": bad})[0], bad
+    assert decide({}, "Bash", {"command": "rm -rf build/"})[0]
+    assert not decide({"deny": [r"curl"]}, "Bash", {"command": "curl x"})[0]
     # quoted text is literal: backticks/semicolons in a markdown cell or heredoc body don't count
     md = "mkdir r; mendel add nb.ipynb '## Done\nRan `fastq-dump -X 5`; then `rm -rf` nothing' --md"
     assert programs_in(md) == ["mkdir", "mendel"]

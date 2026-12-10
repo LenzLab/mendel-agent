@@ -240,6 +240,9 @@ def problems_of(meta: dict, card: Path, files: list[Path], missing: list[str], t
             out.append("missing accessed_at")
         if "files" not in meta and not files:
             out.append("missing files")
+    if status in ("requested", "fetching") and files:
+        out.append(f"files are here but status is still {status}: finish the card "
+                   "(mendel datasets set ID status=available accessed_at=now ...)")
     if status == "todo":
         out.append("TODO: induct this dataset (fill in source, added_by, added_at)")
     for m in missing:
@@ -471,6 +474,61 @@ def new_card(root: Path, ident: str, *, title: str | None = None, kind: str = "e
     if storage == "local":
         sync_gitignore(root)
     return path
+
+
+def set_fields(root: Path, key: str, assignments: list[str], sections: dict[str, str] | None = None,
+               log: str | None = None) -> list[str]:
+    """Update a card without hand-editing YAML: `source.url=...`, `status=available`, `accessed_at=now`.
+    Values are parsed as YAML scalars/lists (`tags=[a, b]`); `now` means the current time.
+    sections replaces Markdown sections (## Name) of the body; log appends a dated Log line."""
+    root = root.resolve()
+    c = find(root, key)
+    path = root / c["path"]
+    meta, body = read_card(path)
+    done = []
+    for a in assignments:
+        if "=" not in a:
+            raise DatasetError(f"expected FIELD=VALUE, got {a!r}")
+        field, raw = a.split("=", 1)
+        field = field.strip()
+        if field in ("mendel", "") or field.startswith("inventory"):
+            raise DatasetError(f"can't set {field!r}")
+        try:
+            value = now_iso() if raw.strip() == "now" else (yaml.safe_load(raw) if raw.strip() else "")
+        except yaml.YAMLError:
+            value = raw
+        value = _plain(value)
+        if field == "status" and value not in STATUSES:
+            raise DatasetError(f"status must be one of {', '.join(STATUSES)}")
+        target = meta
+        parts = field.split(".")
+        for part in parts[:-1]:
+            if not isinstance(target.get(part), dict):
+                target[part] = {}
+            target = target[part]
+        target[parts[-1]] = value
+        done.append(f"{field} = {value!r}")
+    for name, text in (sections or {}).items():
+        body = _set_section(body, name, text.strip())
+        done.append(f"## {name} updated")
+    if log:
+        body = _set_section(body, "Log", None, append=f"- {dt.date.today().isoformat()} {log.strip()}")
+        done.append("log line added")
+    path.write_text(dump_card(meta, body), encoding="utf-8")
+    if meta.get("storage") == "local":
+        sync_gitignore(root)
+    return done
+
+
+def _set_section(body: str, name: str, text: str | None, append: str | None = None) -> str:
+    m = re.search(rf"^## {re.escape(name)}[ \t]*\n(.*?)(?=^## |\Z)", body, re.S | re.M | re.I)
+    if not m:
+        return body.rstrip("\n") + f"\n\n## {name}\n{text if text is not None else append}\n"
+    if append is not None:
+        new = m.group(1).rstrip("\n") + "\n" + append + "\n\n"
+    else:
+        new = text + "\n\n"
+    return body[:m.start(1)] + new + body[m.end(1):]
 
 
 def _key(card: Path, f: Path) -> str:
